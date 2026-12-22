@@ -89,6 +89,56 @@ Each `(project, version)` can still only be uploaded once — use a fresh dev
 version (`0.1.1.dev0`, `0.1.1.dev1`, …) for each re-run of the same
 content.
 
+## Troubleshooting trusted publishing
+
+**Error:** `Trusted publishing exchange failure: ... invalid-publisher:
+valid token, but no corresponding publisher (Publisher with matching
+claims was not found)`
+
+The OIDC token itself was valid — GitHub's side (workflow, environment,
+permissions) is correct. The registry you were publishing **to** has no
+registered publisher matching the token's claims. Check, in order:
+
+1. **Right site?** TestPyPI and PyPI are separate services with separate
+   accounts. A publisher registered on pypi.org does nothing for a
+   test.pypi.org upload (and vice versa). The failing job tells you which
+   registry rejected the token (`repository-url` in the publish step).
+2. **Registered at all?** If the project does not exist on that index yet
+   (check `https://test.pypi.org/pypi/<name>/json` — 404 means it doesn't),
+   you need a *pending publisher*: Account settings → Publishing → Add a
+   new pending publisher. If the project already exists, add the trusted
+   publisher on the **project's** Publishing page instead — a pending
+   publisher is never consumed for an existing project.
+3. **Exact strings?** Map the debug claims from the failure log onto the
+   form fields — every one must match, case-sensitive (worked example from
+   the first dispatch dry run, 2026-12-22):
+
+   | Token claim | Form field | Must be |
+   |---|---|---|
+   | `repository_owner`: `cyfinoid` | Owner | `cyfinoid` |
+   | `repository`: `CyPQCReady` | Repository | `CyPQCReady` |
+   | `workflow_ref`: `.../release-pypi.yml@...` | Workflow filename | `release-pypi.yml` |
+   | `sub`: `...:environment:testpypi` | Environment name | `testpypi` (TestPyPI) / `pypi` (PyPI) |
+   | — | PyPI project name | `cypqcready` |
+
+   The environment name differs **per registry** (`testpypi` vs `pypi`) —
+   registering one on both sites with the same environment name is the
+   classic mistake.
+
+   ⚠ **Repository and Owner are exact, case-sensitive matches.** GitHub's
+   OIDC claims use the repository's canonical casing — for this repo
+   `cyfinoid/CyPQCReady` — regardless of how the form field was typed
+   (hit in practice on 2026-12-22: a pending publisher registered as
+   `cyfinoid/cypqcready` was rejected with exactly this error until it was
+   re-registered as `cyfinoid/CyPQCReady`). Project-name casing is
+   normalized per PEP 503, but register `cypqcready` (the distribution
+   name in `cli/pyproject.toml`) to avoid confusion.
+
+After fixing the registration, re-run the failed job (Actions → the failed
+run → Re-run failed jobs) — no new dispatch or tag needed. The first
+successful upload consumes the pending publisher and creates the project;
+from then on the publisher lives in the project's own settings.
+
 ## TestPyPI caveats
 
 - **One upload per (project, version).** A repeated dry run of the same

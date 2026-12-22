@@ -12,6 +12,6 @@
 # (fresh `git init`, rebase, squash), regenerate with:
 #
 #   gitleaks detect -v 2>/dev/null | grep '^Fingerprint:' | awk '{print $2}' | sort -u >> .gitleaksignore
-03693d59e182d9f56d5f238f28da63603ea0977f:cli/tests/test_engine.py:private-key:156
-03693d59e182d9f56d5f238f28da63603ea0977f:console/js/demo-data.js:private-key:4
-03693d59e182d9f56d5f238f28da63603ea0977f:examples/demo-app/secrets/legacy_server.key:private-key:1
+bca5b2394785550259c52ef50073e8822c5f1e5b:cli/tests/test_engine.py:private-key:156
+bca5b2394785550259c52ef50073e8822c5f1e5b:console/js/demo-data.js:private-key:4
+bca5b2394785550259c52ef50073e8822c5f1e5b:examples/demo-app/secrets/legacy_server.key:private-key:1
