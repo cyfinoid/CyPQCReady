@@ -12,6 +12,20 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Added
 
+- **PACT adoption plan** — reviewed the HKMA/HKUST *PACT Digital
+  Companion* (machine-readable PACT Reference Manual + embedded PACT
+  Core Data Model v1.0, local copy under gitignored `references/`) and
+  sequenced what CyPQCReady should and should not take from it:
+  adopt a business-context layer (estates/outcomes/uses with
+  attribution match rules), a dated required-start timing model
+  (deadline − migration − contingency, explicit `unresolved`), an
+  exception register with expiry integrated into the CI/drift gates,
+  formal evidence provenance with supersession, and the three-date
+  supplier-dependency discipline; skip the governance workflow
+  (decisions/approvals/packages), HK QPI scoring, and any
+  redistribution of manual text or schema (manual is All Rights
+  Reserved). Plan, phases and verification: `docs/pact-plan.md`.
+
 - **CERT-In v2.0 Phase 3 — CSAF 2.0 advisories + linkage docs.**
   `cypqcready scan --format csaf` emits a minimal CSAF 2.0 security
   advisory validated against the official OASIS JSON schema: one

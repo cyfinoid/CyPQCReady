@@ -9,7 +9,83 @@ below; drop sections that genuinely don't apply.
 
 ---
 
-## 2026-12-22 — console: DOM-node rendering for inventory/severity (CodeQL alerts + real XSS vector)
+## 2026-12-22 — docs: PACT adoption plan (HKMA/HKUST Digital Companion review)
+
+**Summary:** Reviewed the two documents the user copied from the HKMA/HKUST
+*PACT* framework into `references/Machine-readable_Manual/` (gitignored):
+`PACT_Digital_Companion_v1_0.json` (117-page manual text + 43-entry
+catalogue: 4 pillars / 23 activities / 7 principles / 5 concepts / 4 pillar
+reviews, with per-activity accountability rows and Core mappings) and
+`PACT_Digital_Companion_v1_0.schema.json` (Draft 2020-12 companion schema
+embedding the full PACT Core Data Model v1.0, `urn:pact:core:1.0` — 14
+record families). Wrote `docs/pact-plan.md`, modeled on
+`docs/cert-in-compliance-plan.md`, mapping PACT concepts onto current
+CyPQCReady state and sequencing six phases.
+
+**Why this framing:** the user explicitly does *not* want HK compliance;
+the goal is to cherry-pick what makes scanner output more actionable for
+any organization. The manual's disclaimer (use establishes neither
+compliance nor security) matches the project's honest-limits stance, and
+PACT Core's data philosophy ("omitted facts mean unknown, never absent,
+safe or passed"; no secret material in records) matches existing stances
+(explicit CERT-In `unknown`s; keys reported without contents).
+
+**Key decisions (adopt / adapt / skip):**
+- *Adopt:* business-context layer (estates/outcomes/uses + attribution
+  match rules — findings currently carry no business context); dated
+  timing model (`required_start = deadline − migration_days −
+  contingency_days`, `resolution: calculated|unresolved`, threat dates as
+  documented planning assumptions); exception register with
+  owner/safeguards/`expires_at` integrated into `--fail-on` and the
+  `review` drift gate; formal evidence provenance with `supersedes_ref`
+  semantics between scans; dependency three-date discipline
+  (`required_by` / `supplier_forecast_by` / `supplier_committed_by`, the
+  core of the companion's worked example); the
+  `unassigned/proposed/confirmed/conflicting` attribution vocabulary and
+  PACT's referential record checks.
+- *Skip:* decisions/approvals/authority workflow, packages, work items,
+  parties management (GRC territory — the companion's own `core_mapping`
+  limitations say banks keep these in existing systems; we emit evidence,
+  never authority); HK QPI scoring (HK-specific benchmark);
+  redistribution of manual text/catalogue/schema.
+- *Licensing (verified):* manual is © November 2026 HKUST and HKMA, All
+  Rights Reserved; `git check-ignore` confirms `references/` is
+  gitignored, so the companion stays local-only. All derived artifacts
+  (`data/pact-map.json`, docs) are written in our own words and cite the
+  published manual; Phase F test-time schema validation reads the local
+  copy only when present and skips cleanly otherwise (hermeticity).
+
+**Phases (docs/pact-plan.md §4):** A — `data/pact-map.json` (23
+activities → tool features, `certin-map.json` pattern) + `docs/pact-companion.md`
++ report section + NOTICE attribution (≈0.5d); B — programme context file
+(`pact-programme.json`: estates/outcomes/uses/dependencies + match rules)
+with attribution engine, CBOM `cypqcready:pact:*` properties, per-estate
+report, `validate --profile pact` hand-rolled referential checks, console
+parity (≈2–3d, highest value); C — dated roadmap (`deadlineDate` in
+roadmap data, timing inputs, urgency + `required_start`, explicit
+unresolved; methodology doc updated) (≈1–2d); D — exception register in
+the gates (≈1–2d); E — evidence block + supersession in `review` (≈1d);
+F — optional `--format pact-core` PACT Core-shaped export (≈2–3d). Both
+engines (CLI + `console/js/core.js`) per phase; `TestDeepParity`
+extended; stdlib-only and determinism constraints unchanged.
+
+**Commands run (exploration):** `git check-ignore -v references/…`
+(gitignored, verified); Python inspection of both JSON documents (catalogue
+inventory, `core_mapping` 23 mappings, example dataset/links/walkthrough,
+`validation` record checks, `core_dataset_schema` $defs: occurrence,
+component, timing, dependency, mechanism_set, evidence, issue); read of
+`engine.py` ROADMAP (deadlines are free-text — Phase C adds structured
+`deadlineDate`), `emit_report.py`, `docs/cert-in-compliance-plan.md`
+(style template), `CHANGELOG.md`/`DETAILED_CHANGELOG.md` (format).
+
+**Verification:** docs-only change — no behavior, no dependencies, no
+security surface; `aidc-scan` run on the diff; diff self-reviewed against
+the pre-completion checklist (no code paths touched; intent statements in
+the plan match repo constraints: stdlib-only, byte parity, data/ sync,
+determinism, exit-code contract).
+
+---
+
 
 **Summary:** Fixed the two code-scanning alerts "DOM text reinterpreted as
 HTML" (#3 `app.js` overview severity bars, #4 inventory table) by replacing
