@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>CyPQCReady core self-test</title>
+  <style>
+    body { font-family: monospace; background: #0b1020; color: #dbe4ff; padding: 20px; }
+    .pass { color: #34d399; }
+    .fail { color: #f87171; font-weight: bold; }
+    #summary { font-size: 18px; margin-bottom: 14px; }
+    li { margin: 2px 0; }
+  </style>
+</head>
+<body>
+  <div id="summary">running…</div>
+  <ul id="results"></ul>
+  <script src="../js/data.js"></script>
+  <script src="../js/demo-data.js"></script>
+  <script src="../js/core.js"></script>
+  <script>
+  (function () {
+    "use strict";
+    var CQR = window.CQR;
+    var engine = CQR.boot().engine;
+    var results = [];
+    var failures = 0;
+
+    function assert(name, cond, detail) {
+      if (!cond) failures++;
+      results.push({
+        name: name,
+        pass: !!cond,
+        detail: cond ? "" : String(detail == null ? "assertion failed" : detail),
+      });
+    }
+    function deepEqual(a, b) {
+      if (a === b) return true;
+      if (typeof a !== typeof b) return false;
+      if (a === null || b === null || typeof a !== "object") return a === b;
+      if (Array.isArray(a) !== Array.isArray(b)) return false;
+      if (Array.isArray(a)) {
+        if (a.length !== b.length) return false;
+        for (var i = 0; i < a.length; i++) {
+          if (!deepEqual(a[i], b[i])) return false;
+        }
+        return true;
+      }
+      var ka = Object.keys(a).sort();
+      var kb = Object.keys(b).sort();
+      if (ka.length !== kb.length || !deepEqual(ka, kb)) return false;
+      for (var j = 0; j < ka.length; j++) {
+        if (!deepEqual(a[ka[j]], b[ka[j]])) return false;
+      }
+      return true;
+    }
+    function eq(name, actual, expected) {
+      assert(name, deepEqual(actual, expected),
+        "actual=" + JSON.stringify(actual) + " expected=" + JSON.stringify(expected));
+    }
+
+    // 1. fnv1a32 parity with Python (golden vectors from util.py)
+    eq("fnv1a32('hello')", CQR.fnv1a32("hello"), "4f9f2cab");
+    eq("fnv1a32('CyPQCReady ✓')", CQR.fnv1a32("CyPQCReady ✓"), "d5467e0d");
+    eq("fnv1a32('')", CQR.fnv1a32(""), "811c9dc5");
+
+    // 2. deterministic pseudo-UUID
+    eq("uuidFromHash", CQR.uuidFromHash("0b57c4f4"),
+      "0b57c4f4-0b57-54f4-8b57-c4f40b57c4f4");
+
+    // 3. slugify
+    eq("slugify", CQR.slugify("ML-KEM-768 (FIPS 203)"), "ml-kem-768-fips-203");
+    eq("slugify unicode parity", CQR.slugify("café"), "cafe");
+
+    // 3b. severity sanitization (imported foreign metadata)
+    eq("sanitizeSeverity P1", CQR.sanitizeSeverity("P1"), "low");
+    eq("sanitizeSeverity CRITICAL", CQR.sanitizeSeverity("CRITICAL"), "critical");
+    eq("sanitizeSeverity null", CQR.sanitizeSeverity(null, "low"), "low");
+
+    // 3c. alias normalization (separator-insensitive, m1)
+    eq("alias hmac-sha1", engine.resolveAlias("HMAC-SHA1"), "HMAC-SHA1");
+    eq("alias aes-128-cbc", engine.resolveAlias("AES-128-CBC"), "AES-128-CBC");
+
+    // 4. classification
+    eq("classify ML-KEM-768", engine.classify(engine.entry("ML-KEM-768")), "quantum-ready");
+    eq("classify RSA-2048", engine.classify(engine.entry("RSA-2048")), "quantum-vulnerable");
+    eq("classify MD5", engine.classify(engine.entry("MD5")), "classical-broken");
+    eq("classify X25519MLKEM768", engine.classify(engine.entry("X25519MLKEM768")), "hybrid");
+    eq("classify AES-256-GCM", engine.classify(engine.entry("AES-256-GCM")), "acceptable");
+    eq("classify SHA-256", engine.classify(engine.entry("SHA-256")), "grover-weakened");
+
+    // 5. alias resolution (longest-first)
+    eq("resolveAlias ml-kem-768", engine.resolveAlias("use ML-KEM-768 here"), "ML-KEM-768");
+    eq("resolveAlias hybrid", engine.resolveAlias("X25519MLKEM768"), "X25519MLKEM768");
+    eq("resolveAlias kyber768", engine.resolveAlias("kyber768"), "ML-KEM-768");
+
+    // 6. ECC resolution
+    eq("resolveEcc ecdsa P-256",
+      engine.resolveEcc("key.sign(data, ec.ECDSA(hashes.SHA1())) # secp256r1"),
+      "ECDSA-P256");
+    eq("resolveEcc x25519", engine.resolveEcc("X25519 key agreement"), "ECDH-X25519");
+    eq("resolveEcc ed25519", engine.resolveEcc("Ed25519PrivateKey.generate()"), "Ed25519");
+    eq("resolveEcc generic", engine.resolveEcc("KeyPairGenerator.getInstance(\"EC\")"),
+      "ECDSA-Generic");
+
+    // 7. scanText spot checks
+    var py = "import hashlib\nfrom Crypto.PublicKey import RSA\n" +
+      "def f():\n    return RSA.generate(1024)\n" +
+      "h = hashlib.md5(b'x')\n";
+    var f1 = engine.scanText("t.py", py, "code");
+    var algos1 = {};
+    f1.forEach(function (f) { algos1[f.ruleId] = f.algorithm; });
+    eq("scan RSA-1024 extraction", algos1["CQR-RSA-USE"], "RSA-1024");
+    assert("scan md5 fired", algos1["CQR-MD5"] === "MD5", JSON.stringify(algos1));
+
+    // escalate: RSA with 1024 must be critical
+    var rsa = f1.filter(function (f) { return f.algorithm === "RSA-1024"; })[0];
+    assert("weak RSA escalated to critical",
+      !!rsa && rsa.severity === "critical", JSON.stringify(rsa || {}));
+
+    // 8. analyzer: cipher string with broken suites
+    var rule = engine.rulesById["CQR-CIPHER-STRING"];
+    var entries = CQR.ANALYZERS["cipher-string"](
+      engine, rule, "ALL:!aNULL:RC4+RSA:+HIGH:+EXP", "line", "ssl_ciphers x");
+    assert("cipher-string finds broken suites",
+      entries.some(function (e) { return e.severity === "critical"; }),
+      JSON.stringify(entries));
+    var algSet = entries.map(function (e) { return e.algorithm; });
+    assert("cipher-string detects RC4", algSet.indexOf("RC4") !== -1, JSON.stringify(algSet));
+
+    // 9. analyzer: ssh-kex (group1 → critical + no-PQ note)
+    var sshRule = engine.rulesById["CQR-SSH-KEX"];
+    var ssh = CQR.ANALYZERS["ssh-kex"](
+      engine, sshRule, "diffie-hellman-group1-sha1,curve25519-sha256", "l", "m");
+    assert("ssh-kex group1 critical",
+      ssh.some(function (e) { return e.severity === "critical" && e.algorithm === "FFDH-1024"; }),
+      JSON.stringify(ssh));
+    assert("ssh-kex flags missing PQ",
+      ssh.some(function (e) { return e.algorithm === "ML-KEM-768"; }), JSON.stringify(ssh));
+
+    // 10. full corpus parity with the CLI (golden numbers from
+    //     `cypqcready scan examples/demo-app`)
+    var scan = engine.scanFiles(window.CQR_DEMO.files);
+    var inv = engine.buildInventory(scan.findings, scan.stats,
+      "2026-12-21T00:00:00Z");
+    eq("corpus filesScanned", scan.stats.filesScanned, 12);
+    eq("corpus filesSkipped", scan.stats.filesSkipped, 1);
+    eq("corpus findings", inv.findings.length, 89);
+    eq("corpus score", inv.readiness.score, 0);
+    eq("corpus grade", inv.readiness.grade, "F");
+    eq("corpus severityCounts", inv.readiness.severityCounts,
+      { critical: 27, high: 30, info: 13, low: 2, medium: 17 });
+    eq("corpus classificationCounts", inv.readiness.classificationCounts,
+      { acceptable: 3, "classical-broken": 5, "grover-weakened": 5, hybrid: 1,
+        material: 3, "quantum-ready": 2, "quantum-vulnerable": 9 });
+
+    // 11. emitters
+    var cdx = CQR.emitCdx(inv, "1.7");
+    eq("cdx bomFormat", cdx.bomFormat, "CycloneDX");
+    eq("cdx specVersion", cdx.specVersion, "1.7");
+    assert("cdx serialNumber", /^urn:uuid:[0-9a-f-]{36}$/.test(cdx.serialNumber),
+      cdx.serialNumber);
+    var issues = CQR.validateCdx(cdx);
+    eq("cdx self-validation issues", issues, []);
+    assert("cdx component count matches assets",
+      cdx.components.length === inv.assets.length,
+      cdx.components.length + " vs " + inv.assets.length);
+    var cdx16 = CQR.emitCdx(inv, "1.6");
+    eq("cdx16 specVersion", cdx16.specVersion, "1.6");
+
+    var spdx = CQR.emitSpdx(inv);
+    assert("spdx graph present", Array.isArray(spdx["@graph"]) && spdx["@graph"].length > 3,
+      "graph len " + (spdx["@graph"] || []).length);
+    assert("spdx creationInfo", spdx["@graph"][0].type === "CreationInfo",
+      spdx["@graph"][0].type);
+    var rels = spdx["@graph"].filter(function (e) { return e.type === "Relationship"; });
+    assert("spdx relationship per asset", rels.length === inv.assets.length,
+      rels.length + " vs " + inv.assets.length);
+
+    var sarif = CQR.emitSarif(inv);
+    eq("sarif results", sarif.runs[0].results.length, inv.findings.length);
+
+    var report = CQR.emitReport(inv);
+    assert("report has readiness table",
+      report.indexOf("## Readiness") !== -1 && report.indexOf("**" + inv.readiness.grade + "**") !== -1,
+      report.slice(0, 200));
+
+    // 12. importers
+    var semgrepDoc = {
+      results: [{
+        check_id: "cypqcready-rsa-usage",
+        path: "x/app.py",
+        start: { line: 3 },
+        extra: {
+          severity: "WARNING",
+          lines: "rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+          metadata: { cypqcready: {
+            ruleId: "CQR-RSA-USE", severity: "high", category: "shor",
+            algorithm: "RSA-Generic", phase: 3, label: "RSA",
+            recommendation: "migrate",
+          } },
+        },
+      }],
+    };
+    var imp = CQR.fromSemgrep(semgrepDoc, engine);
+    eq("semgrep import findings", imp.findings.length, 1);
+    eq("semgrep import severity", imp.findings[0].severity, "high");
+    eq("semgrep import engine", imp.findings[0].engine, "semgrep");
+
+    // 13b. repo-scan planner: ranked cap (pure, deterministic)
+    var ptree = { tree: [
+      { type: "blob", path: "src/A1.java", sha: "a1", size: 1000 },
+      { type: "blob", path: "src/A2.java", sha: "a2", size: 1000 },
+      { type: "blob", path: "crypto/KeyStore.java", sha: "k1", size: 1000 },
+      { type: "blob", path: "config/nginx.conf", sha: "n1", size: 100 },
+      { type: "blob", path: "src/PQ.java", sha: "p1", size: 1000 },
+      { type: "blob", path: "node_modules/x.js", sha: "x1", size: 1000 },
+      { type: "blob", path: "src/big.java", sha: "b1", size: 999999 },
+    ] };
+    var p1 = CQR.planRepoScan(ptree, engine, {
+      boostedPaths: ["src/PQ.java"], maxFiles: 3 });
+    eq("planner scannable", p1.scannableCount, 5);
+    eq("planner capped", p1.capped, true);
+    eq("planner unfetched", p1.unfetched, 2);
+    eq("planner selected top-3", p1.files.map(function (f) { return f.path; }),
+      ["src/PQ.java", "crypto/KeyStore.java", "config/nginx.conf"]);
+    eq("planner tiers", p1.tiers,
+      { boosted: 1, config: 1, path: 1, general: 0 });
+    var p2 = CQR.planRepoScan(ptree, engine, {});
+    eq("planner uncapped", [p2.capped, p2.files.length], [false, 5]);
+    var p3 = CQR.planRepoScan(ptree, engine, {
+      boostedPaths: ["src/PQ.java"], maxFiles: 3 });
+    eq("planner deterministic", p1, p3);
+
+    // 14. CBOM detection & round trip
+    eq("detectFormat cbom", CQR.detectFormat(cdx), "cbom");
+    eq("detectFormat semgrep", CQR.detectFormat(semgrepDoc), "semgrep");
+    eq("detectFormat sarif", CQR.detectFormat(sarif), "sarif");
+    eq("detectFormat inventory", CQR.detectFormat(inv), "inventory");
+
+    // 14. GitHub target parsing (pure; network lives in github.js)
+    eq("gh owner/repo", CQR.parseGithubTarget("acme/widget"),
+      { owner: "acme", repo: "widget", branch: null, subpath: null });
+    eq("gh url", CQR.parseGithubTarget("https://github.com/acme/widget"),
+      { owner: "acme", repo: "widget", branch: null, subpath: null });
+    eq("gh url .git + slash",
+      CQR.parseGithubTarget("https://github.com/acme/widget.git/"),
+      { owner: "acme", repo: "widget", branch: null, subpath: null });
+    eq("gh tree branch + sub",
+      CQR.parseGithubTarget("https://github.com/acme/widget/tree/develop/src/lib"),
+      { owner: "acme", repo: "widget", branch: "develop", subpath: "src/lib" });
+    eq("gh short tree", CQR.parseGithubTarget("acme/widget/tree/main"),
+      { owner: "acme", repo: "widget", branch: "main", subpath: null });
+    eq("gh rejects single segment", CQR.parseGithubTarget("acme"), null);
+    eq("gh rejects empty", CQR.parseGithubTarget("   "), null);
+    eq("gh rejects blob url",
+      CQR.parseGithubTarget("https://github.com/acme/widget/blob/main/a.py"), null);
+    eq("gh rejects stray path",
+      CQR.parseGithubTarget("https://github.com/acme/widget/pulls"), null);
+    eq("gh rejects traversal",
+      CQR.parseGithubTarget("acme/widget/tree/main/../.."), null);
+    eq("gh rejects bad chars", CQR.parseGithubTarget("acme/wi<dget"), null);
+    eq("gh rejects malformed escape",
+      CQR.parseGithubTarget("acme/wi%dget"), null);
+    eq("gh decodes escapes",
+      CQR.parseGithubTarget("https://github.com/acme/widget/tree/main/a%20b"),
+      { owner: "acme", repo: "widget", branch: "main", subpath: "a b" });
+
+    // 15. repo scan planning (same exclusion semantics as scanFiles)
+    var fakeTree = { truncated: false, tree: [
+      { type: "tree", path: "src" },
+      { type: "blob", path: "src/app.py", sha: "aa".repeat(20), size: 40 },
+      { type: "blob", path: "node_modules/x.js", sha: "bb".repeat(20), size: 10 },
+      { type: "blob", path: "app.min.js", sha: "cc".repeat(20), size: 10 },
+      { type: "blob", path: "img/logo.png", sha: "dd".repeat(20), size: 10 },
+      { type: "blob", path: "docs/readme.md", sha: "ee".repeat(20), size: 10 },
+      { type: "blob", path: "huge.py", sha: "ff".repeat(20), size: 999999 },
+    ] };
+    var plan = CQR.planRepoScan(fakeTree, engine, {});
+    eq("plan picks engine kinds", plan.files.map(function (f) {
+      return { path: f.path, sha: f.sha, size: f.size };
+    }), [{ path: "src/app.py", sha: "a".repeat(40), size: 40 }]);
+    eq("plan skips unknown exts", plan.skippedExts, { png: 1, md: 1 });
+    eq("plan excludes", plan.excluded, 2); // node_modules/ + .min.js suffix
+    eq("plan tooBig", plan.tooBig, 1);
+    eq("plan not truncated", plan.truncated, false);
+    var planSub = CQR.planRepoScan(fakeTree, engine, { subpath: "src/" });
+    eq("plan subpath filter", planSub.files.length, 1);
+    eq("plan subpath excluded count", planSub.excluded, 5);
+    var planSubMiss = CQR.planRepoScan(fakeTree, engine, { subpath: "docs" });
+    eq("plan subpath no match", planSubMiss.files.length, 0);
+    eq("plan truncated flag",
+      CQR.planRepoScan({ truncated: true, tree: [] }, engine, {}).truncated,
+      true);
+    eq("plan json is a kind (importable docs)",
+      CQR.planRepoScan({ truncated: false, tree: [
+        { type: "blob", path: "cbom.json", sha: "ab".repeat(20), size: 900 },
+      ] }, engine, {}).files.length, 1);
+
+    // render results
+    var list = document.getElementById("results");
+    results.forEach(function (r) {
+      var li = document.createElement("li");
+      li.className = r.pass ? "pass" : "fail";
+      li.textContent = (r.pass ? "PASS  " : "FAIL  ") + r.name +
+        (r.pass ? "" : " — " + r.detail);
+      list.appendChild(li);
+    });
+    var summary = document.getElementById("summary");
+    summary.textContent = failures === 0
+      ? "ALL " + results.length + " TESTS PASSED"
+      : failures + " of " + results.length + " TESTS FAILED";
+    summary.className = failures === 0 ? "pass" : "fail";
+    window.CQR_SELFTEST = { total: results.length, failures: failures };
+  })();
+  </script>
+</body>
+</html>

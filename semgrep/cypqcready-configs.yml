@@ -1,0 +1,188 @@
+# CyPQCReady semgrep rules — infrastructure / configuration detection
+#
+# Generic-language pattern-regex rules scoped to configuration file types.
+# Same metadata.cypqcready contract as the code pack.
+
+rules:
+  - id: cypqcready-legacy-tls-protocols
+    message: >
+      SSLv3 / TLS 1.0 / TLS 1.1 configured. These protocols cannot negotiate
+      PQ key exchange; set the floor at TLS 1.3 (SP 800-52r2).
+    severity: WARNING
+    languages: [generic]
+    pattern-regex: (?i)ssl_protocols\s+[^;]*((SSLv2|SSLv3|TLSv1(\.[01])?)([^;]*))
+    paths:
+      include:
+        - "*.conf"
+        - "*.cnf"
+        - "*.cfg"
+        - nginx*
+        - httpd*
+    metadata:
+      category: security
+      technology: [nginx, tls]
+      cypqcready:
+        ruleId: CQR-NGX-PROTO
+        severity: medium
+        category: tls
+        phase: 1
+        label: "Legacy TLS protocols configured"
+        recommendation: "Set ssl_protocols floor at TLSv1.2 minimum, ideally TLSv1.3 only."
+
+  - id: cypqcready-weak-cipher-string
+    message: >
+      Cipher list contains export/broken suites (EXP, RC4, 3DES, NULL, MD5).
+    severity: ERROR
+    languages: [generic]
+    pattern-regex: (?i)(ssl_ciphers|SSLCipherSuite|CipherString)\s*[=:\s]+[^\n]*(EXP-|RC4|3DES|DES-CBC|NULL|MD5|IDEA)[^\n]*
+    paths:
+      include:
+        - "*.conf"
+        - "*.cnf"
+        - "*.cfg"
+        - "*.yml"
+        - "*.yaml"
+        - nginx*
+    metadata:
+      category: security
+      technology: [openssl, nginx, tls]
+      cypqcready:
+        ruleId: CQR-CIPHER-STRING
+        severity: critical
+        category: tls
+        phase: 1
+        label: "Broken/export cipher suites configured"
+        recommendation: "Remove EXP/RC4/3DES/NULL/MD5 suites; prefer TLS 1.3 AEAD suites."
+
+  - id: cypqcready-static-rsa-cipher-suite
+    message: >
+      Static RSA TLS cipher suite (TLS_RSA_*) - no forward secrecy and
+      Shor-vulnerable key exchange.
+    severity: WARNING
+    languages: [generic]
+    pattern-regex: (?i)TLS_RSA_[A-Z0-9_]+
+    metadata:
+      category: security
+      technology: [tls]
+      cypqcready:
+        ruleId: CQR-TLS-RSA-KEX
+        severity: medium
+        category: tls
+        algorithm: RSA-Generic
+        phase: 2
+        label: "Static RSA TLS suite"
+        recommendation: "Remove TLS_RSA_* suites; require (EC)DHE + PQ hybrid groups."
+
+  - id: cypqcready-weak-ssh-kex
+    message: >
+      Weak SSH key exchange (diffie-hellman-group1-sha1 family).
+    severity: ERROR
+    languages: [generic]
+    pattern-regex: (?i)diffie-hellman-group(1|14)-(sha1|md5)
+    paths:
+      include:
+        - "*.conf"
+        - sshd_config
+        - ssh_config
+        - sshd*
+    metadata:
+      category: security
+      technology: [ssh]
+      cypqcready:
+        ruleId: CQR-SSH-KEX
+        severity: critical
+        category: tls
+        algorithm: FFDH-1024
+        phase: 2
+        label: "Weak SSH KEX"
+        recommendation: "Use mlkem768x25519-sha256 (or sntrup761x25519) and modern SHA-2 groups."
+
+  - id: cypqcready-weak-ssh-ciphers
+    message: Weak SSH ciphers (3des/arcfour/aes*-cbc) or MACs (hmac-sha1/md5).
+    severity: WARNING
+    languages: [generic]
+    pattern-regex: (?i)^(Ciphers|MACs)\s+.*(3des|arcfour|-cbc|hmac-sha1|hmac-md5)
+    paths:
+      include:
+        - "*.conf"
+        - sshd_config
+        - ssh_config
+    metadata:
+      category: security
+      technology: [ssh]
+      cypqcready:
+        ruleId: CQR-SSH-CIPHERS
+        severity: critical
+        category: deprecated
+        algorithm: 3DES-TDEA
+        phase: 1
+        label: "Weak SSH ciphers/MACs"
+        recommendation: "AES-256-GCM / chacha20-poly1305; SHA-2 MACs."
+
+  - id: cypqcready-weak-ipsec-proposal
+    message: >
+      IPsec/IKE proposal uses weak crypto (3DES/MD5/SHA1/modp1024 or lower).
+    severity: WARNING
+    languages: [generic]
+    pattern-regex: (?i)(ike|esp)\s*=\s*.*(3des|md5|sha1|modp(768|1024|1536)|dh[125]\b)
+    paths:
+      include:
+        - "*.conf"
+        - ipsec*
+        - "*.tf"
+    metadata:
+      category: security
+      technology: [ipsec]
+      cypqcready:
+        ruleId: CQR-IPSEC
+        severity: critical
+        category: tls
+        algorithm: 3DES-TDEA
+        phase: 2
+        label: "Weak IPsec proposal"
+        recommendation: "AES-256/SHA-2 proposals; upgrade IKE to ML-KEM-capable versions when available."
+
+  - id: cypqcready-low-seclevel
+    message: OpenSSL @SECLEVEL=0/1 disables certificate and protocol hardening.
+    severity: WARNING
+    languages: [generic]
+    pattern-regex: (?i)@SECLEVEL\s*=\s*[01]\b
+    paths:
+      include:
+        - "*.cnf"
+        - "*.conf"
+    metadata:
+      category: security
+      technology: [openssl]
+      cypqcready:
+        ruleId: CQR-OPENSSL-SECLEVEL
+        severity: critical
+        category: tls
+        phase: 1
+        label: "OpenSSL security level 0/1"
+        recommendation: "Use @SECLEVEL>=2 (ideally 3) during migration."
+
+  - id: cypqcready-openssl-no-pq-groups
+    message: >
+      TLS groups configured without any PQ hybrid (ML-KEM) group: add
+      X25519MLKEM768 so clients can negotiate PQ key establishment.
+    severity: WARNING
+    languages: [generic]
+    pattern-regex: (?i)^\s*((Groups|ssl_ecdh_curve|Curves)\s*[=:\s]+[^\n]+)
+    pattern-not-regex: (?i)(MLKEM|ml_kem|kyber)
+    paths:
+      include:
+        - "*.cnf"
+        - "*.conf"
+        - nginx*
+    metadata:
+      category: security
+      technology: [openssl, nginx]
+      cypqcready:
+        ruleId: CQR-OPENSSL-GROUPS
+        severity: medium
+        category: tls
+        algorithm: ML-KEM-768
+        phase: 2
+        label: "No PQ TLS group configured"
+        recommendation: "Add X25519MLKEM768 to Groups/ssl_ecdh_curve (OpenSSL 3.5+)."

@@ -1,0 +1,10 @@
+# demo sshd_config — intentionally outdated crypto posture
+Port 22
+Protocol 2
+
+KexAlgorithms diffie-hellman-group1-sha1,curve25519-sha256
+Ciphers 3des-cbc,aes128-cbc,aes256-ctr
+MACs hmac-sha1,hmac-md5,hmac-sha2-256
+
+HostKey /etc/ssh/ssh_host_rsa_key
+HostKey /etc/ssh/ssh_host_ed25519_key

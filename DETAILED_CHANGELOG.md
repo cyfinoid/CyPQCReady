@@ -1,0 +1,566 @@
+# Detailed Changelog
+
+The long-form companion to `CHANGELOG.md`. Where `CHANGELOG.md` says *what*
+changed in one line, this file records *why* and *how* — enough for a future
+reader to audit, reproduce, or roll back any change without re-deriving it.
+
+Add a new entry (newest first) for every meaningful change. Use the template
+below; drop sections that genuinely don't apply.
+
+---
+
+## 2026-12-22 — release-pypi: workflow_dispatch dry-run mode + post-publish verification
+
+**Summary:** Learned from cyfinoid/keychecker's `publish.yml` and pulled the
+useful patterns into `release-pypi.yml`: (1) a `workflow_dispatch` trigger
+with a `version` input for TestPyPI-only dry runs without tags, (2)
+post-publish installation verification against both indexes, (3) strict
+least-privilege token permissions. `docs/publishing.md` documents the new
+mode.
+
+**Why:** The workflow previously triggered only on `v*` tag pushes, and the
+whole pipeline (TestPyPI **and** production PyPI) ran on every tag. Since
+TestPyPI rejects a second upload of the same `(project, version)`, every
+dry-run iteration forced a throwaway tag and a version bump in git — and
+there was no way to exercise TestPyPI without arming the production job.
+keychecker solved this with a dispatch mode that rewrites the version and
+publishes only to TestPyPI; its post-publish verification (install the
+uploaded version with several package managers and compare `--version`)
+also covers a failure class nothing else in the pipeline catches: a
+well-formed, twine-clean upload that is still broken on install.
+
+**How (what was pulled vs. adapted vs. skipped):**
+- **Pulled — `workflow_dispatch` + version input:** default `0.1.1.dev0`.
+  A new step (dispatch-only) validates the input against a PEP 440-style
+  regex before it reaches `sed`, then rewrites `version = "..."` in
+  `cli/pyproject.toml` (verified locally against the real file: accepts
+  `0.1.1`, `0.1.1.dev0`, `0.1.1rc1`, `1.2.3.dev42`; rejects `0.1.1rc`,
+  empty, shell-metachar inputs). Input arrives via `env:`, so command
+  injection is not possible even pre-validation.
+- **Adapted — job gating:** `publish-pypi` gained
+  `if: github.event_name == 'push'` (dispatch can never reach production);
+  the tag↔version consistency check is now tag-only, mirrored by the new
+  dispatch-only version-rewrite step. `publish-testpypi` runs for both
+  events and derives the expected version from `inputs.version` (dispatch)
+  or `${GITHUB_REF_NAME#v}` (tag).
+- **Adapted — post-publish verification:** keychecker tests pip/pipx/uv.
+  Here: **pip** (fresh venv, `--pre` for dev/rc dispatch versions, TestPyPI
+  as primary index + real PyPI as extra index) and **uv** (`uv tool
+  install` with `--index-strategy unsafe-best-match`, the same cross-index
+  resolution keychecker needed) — two independent resolvers, each pinned
+  to the exact uploaded version, then `cypqcready --version` must match and
+  `cypqcready selftest` must pass (proves the bundled
+  `registry.json`/`rules.json` runtime data shipped). **pipx skipped
+  deliberately:** pipx ≥1.19 resolves packages through uv, so a plain
+  pipx install adds no independent resolver beyond the uv pass (keychecker
+  makes its pipx pass meaningful with an exact pin + unsafe-best-match —
+  that is precisely the uv invocation run directly here).
+- **Toolchain in publish jobs:** neither verification job checks out the
+  repo, so both explicitly pin `actions/setup-python` (3.12, matching the
+  build job) and install `uv` via SHA-pinned `astral-sh/setup-uv`
+  (cache disabled — ephemeral job). Without these, the verify steps would
+  fail on a missing interpreter/uv.
+- **Fixed en route — `__version__` was a stale constant:** the fresh-eyes
+  review caught that `cli/cypqcready/__init__.py` hardcoded
+  `__version__ = "0.1.0"`, so the new `--version`-comparison gate would
+  have failed every dispatch run (and every post-bump tag release). The
+  version is now resolved at import time: installed runs read distribution
+  metadata via `importlib.metadata`, source-tree runs parse the
+  neighboring `cli/pyproject.toml`, otherwise a loud
+  `0.0.0+unknown` sentinel. This also un-stales the version embedded in
+  CBOM/SPDX/SARIF/report output, and `docs/publishing.md`'s
+  "pyproject.toml is the single source of truth" claim is now literally
+  true. New `TestVersionResolution` tests in `cli/tests/test_packaging.py`
+  guard both the resolution and the static (non-`dynamic`) declaration
+  the sed rewrite depends on.
+- **Added beyond keychecker — propagation retries:** fresh uploads can lag
+  the simple-index CDN; installs retry 5× with 15 s backoff instead of
+  failing the job on a propagation race.
+- **Pulled — `permissions: {}`** at workflow level with explicit
+  `contents: read` per job (checkout) and `id-token: write` only on the
+  publish jobs (unchanged). keychecker's `actions: write` "for uploading
+  artifacts" was **not** copied — upload-artifact needs no such grant.
+- **Kept as-is:** all action SHA pins, OIDC trusted publishing, the
+  `testpypi`/`pypi` environment gates (Required reviewers on `pypi`), the
+  distribution-content audit, twine check, artifact upload/download.
+- `docs/publishing.md` — new "TestPyPI dry run without a tag" section
+  (`gh workflow run release-pypi --ref main -f version=0.1.1.dev0`),
+  pipeline steps now list verification, caveats section points at dispatch
+  mode instead of manual dev bumps.
+- keychecker's `release: published` trigger was **not** pulled: this repo's
+  flow is tag-driven (tag = version enforcement + provenance); switching to
+  GitHub releases would change the maintainer workflow for no functional
+  gain. Its uv-based test toolchain and ruff/mypy steps are CI concerns,
+  not release concerns — out of scope here.
+
+**Commands:**
+- `yaml.safe_load` on the final workflow (triggers, job permissions, `if`
+  gates, environment names verified programmatically).
+- Version-regex + sed simulation against a copy of the real
+  `cli/pyproject.toml` (accept/reject matrix above).
+- `PYTHONPATH=cli python3 -c "from cypqcready import __version__…"` →
+  confirmed `--version` output is `"<TOOL_NAME> <version>"`, so the
+  verification's `awk '{print $2}'` extraction is correct.
+
+**Verification:** YAML parses; structure checks listed above; version
+rewrite + validation tested against 8 inputs; `--version` extraction
+verified against the real package. End-to-end publish verification runs
+only on GitHub Actions (requires the OIDC environments); its logic mirrors
+the keychecker pattern that is proven in production there.
+
+**Notes:** The `pypi` environment's Required-reviewers gate is what makes
+the dispatch mode safe to leave armed: even a future mistake in the
+`if:` gate would still stop at the human approval click.
+
+---
+
+## 2026-12-22 — Console: point at GitHub repos instead of folder upload
+
+**Summary:** Replaced the console's folder-upload loader (`webkitdirectory`)
+with a GitHub repository pointer: `owner/repo` or a full
+`github.com/owner/repo/tree/branch[/subdir]` URL, plus an optional GitHub
+token with *no scopes* whose only job is raising the API quota from 60 to
+5,000 requests/hour. Local file drop, JSON import, paste, and the demo
+corpus are unchanged.
+
+**Why:** Folder upload asked users to have the source tree locally and
+drag it into the tab — clunky for the primary evaluation flow ("scan this
+project"). Pointing at the public repo is the natural input (same model as
+cyfinoid/sbomplay). The token stays optional because it is only ever a
+quota increment: a no-scope fine-grained token grants no access; private
+repos are out of scope by design.
+
+**How:**
+- `console/js/core.js` — two pure helpers, unit-tested in
+  `console/test/selftest.html`: `CQR.parseGithubTarget()` (URL/short forms,
+  rejects blob URLs, `..` traversal, bad chars) and `CQR.planRepoScan()`
+  (filters a recursive git-tree response down to files the engine would
+  scan, reusing `scanFiles` exclusion semantics: `defaultExcludes`
+  directories/suffixes, kind table, 256 KB size cap, subpath filter).
+- `console/js/github.js` (new, ~230 lines) — the only module doing network
+  I/O. Token is memory-only (never localStorage) and sent only to
+  `api.github.com`. Flow: repo metadata → `git/trees/<branch>?recursive=1`
+  (2 API calls) → content fetches from `raw.githubusercontent.com` (no API
+  quota) with per-file fallback to the git-blob API (base64 → UTF-8) when
+  raw is unavailable; identical blobs fetched once (SHA dedupe); worker
+  pool of 6; `X-RateLimit-*` headers surfaced to a live quota counter;
+  friendly errors for 403-with-quota-0, 401, 404, timeouts.
+- `console/js/app.js` — `handleFileList` refactored: the JSON-import-wins
+  ingest logic moved into a shared `ingestEntries(entries, labelOverride)`
+  used by both local files and repo entries, so repo scans get identical
+  precedence semantics (importable JSON documents beat source scanning).
+  Folder drops are detected via `webkitGetAsEntry` and now redirect to the
+  repo input with an explanatory toast instead of ingesting a tree.
+- `console/index.html` + `css/style.css` — loader card redesigned: repo
+  input primary, token in a collapsed `<details>` (with a "Check quota"
+  probe hitting `/rate_limit`), dropzone demoted to files/JSON, folder
+  picker removed. Tagline updated: fetching happens in-tab; nothing is
+  uploaded anywhere.
+- `tests/e2e/test_console.py` — `TestGithubLoader`: 7 tests with
+  `api.github.com`/`raw.githubusercontent.com` mocked via `page.route` —
+  happy path (planner fetches 2 of 7 files; blob fallback exercised; token
+  never sent to raw), short-form input + `Authorization: Bearer` + quota
+  display, JSON-import precedence, quota-exhausted message, 404 message,
+  bad pointer makes zero requests, folder-drop redirect. Console-error
+  fixture now ignores Chromium's "Failed to load resource" status noise
+  (negative-path tests assert the in-UI error instead).
+- `.github/workflows/ci.yml` — `console-smoke` invariant updated
+  deliberately: static resources must still be 100% relative and
+  `fetch(`/`XMLHttpRequest`/`import(` remain banned in app/core/data/demo
+  JS; `js/github.js` is the whitelisted network module (asserted to exist
+  and reference `api.github.com`). The console still loads and scans local
+  files fully offline; network runs only when the user points at a repo.
+- README components table + console quick-start updated; folder upload no
+  longer mentioned.
+
+**Commands:**
+```
+pip install playwright pytest && python -m playwright install chromium
+PYTHONPATH=cli python3 -m pytest tests/e2e -q
+aidc-scan
+```
+
+**Verification:** e2e suite green incl. new loader tests and the existing
+Python↔JS parity tests; selftest page passes with the new pure-helper
+sections; `aidc-scan` clean.
+
+**Notes:** Slash-named branches resolve to their first segment (documented
+limitation of single-input parsing; default-branch scans are unaffected).
+Private repos are unreachable by design — a no-scope token cannot read
+them, matching the "token = quota increment" framing. Tree responses over
+GitHub's 7 MB/100k-entry cap are scanned partially with an explicit
+"truncated" notice in the status line.
+
+---
+
+## 2026-12-22 — Pointed GitHub repo scanning (token mandatory, ranked cap)
+
+**Summary:** The console's GitHub loader no longer downloads whole
+repositories. Scans are token-gated, target the crypto-relevant slice via
+the code-search API, and pause for explicit user confirmation of the
+ranked fetch plan before a single file is fetched. Fetches are
+cancellable.
+
+**Why:** Pointing the loader at a large repository (Keycloak: ~11,000
+files) queued thousands of raw fetches — an hours-long surprise download.
+Under-commit principle: never fetch what was not confirmed, and never
+fetch more than the ranked top slice.
+
+**What changed:**
+- `console/js/core.js` — `planRepoScan` now ranks scannable files
+  (tier: code-search "boosted" > crypto-named path > config > general
+  fill), applies `maxFiles` (default 300, clamped 25–1000), and reports
+  `scannableCount` / `capped` / `unfetched` / per-tier counts. Pure and
+  deterministic (stable sort, index tiebreak).
+- `console/js/github.js` — token is **mandatory** (clear error otherwise);
+  when the cap engages, ≤ 6 pointed `/search/code` queries (token-gated,
+  best-effort with graceful fallback to path ranking) collect
+  crypto-confirmed paths; `scanRepo` pauses via an `onPlan(plan, resolve)`
+  callback; `requestCancel()` aborts the fetch pool.
+- `console/js/app.js` + `console/index.html` — token field required with
+  inline error, max-files input, plan-confirmation bar
+  ("fetch top 300 of N") with Fetch/Cancel buttons, cancel button during
+  fetch, capped-result status line.
+- `console/test/selftest.html` + `tests/e2e/test_console.py` — planner
+  unit assertions (tiers, cap, determinism) and e2e: token-mandatory,
+  planner confirmation + cap on a 1,232-file Keycloak-scale fixture
+  (boosted + crypto-named files fetched, only 300 total, raw-call
+  boundary proof).
+
+**How / commands run (verification):**
+```
+PYTHONPATH=cli python -m pytest tests/e2e -q        # 10 passed (incl. 9 gh + parity)
+# browser selftest: ALL 86 TESTS PASSED
+aidc-scan                                           # clean
+```
+
+**Notes:** raw.githubusercontent.com fetches do not consume the API
+quota; the quota-consuming calls are the tree listing, the ≤ 6 search
+queries and rare blob-API fallbacks — comfortably inside the
+authenticated 5,000/hour bucket.
+
+---
+
+## 2026-12-22 — Console on GitHub Pages + claims audit (under-promise, over-perform)
+
+**Summary:** Added a GitHub Pages deployment workflow for the fully
+client-side console, and finished a repo-wide claims audit so every
+documented number and capability is either measured or removed.
+
+**Why:** The console's value proposition is "no install"; hosting it on
+Pages makes that real (open a URL, scan a repo). The audit was requested
+explicitly: "ensure we are not overcommitting — don't commit what we can't
+do" before the repo's fresh initial commit.
+
+**What changed:**
+- `.github/workflows/deploy-pages.yml`: on `console/**`/`data/**`/workflow
+  changes (plus manual dispatch) it runs `scripts/sync_data.py --check`
+  (refuses to deploy stale detection bundles), re-runs the offline-
+  capability audit (no absolute/external resource references, no fetch in
+  the offline paths), uploads exactly `console/`, and deploys via OIDC
+  (`deploy-pages` v4, SHA-verified along with `configure-pages` v5 and
+  `upload-pages-artifact` v3 via `git ls-remote` + `cat-file` peel).
+  Concurrency group `pages` cancels superseded runs. Requires one-time
+  enablement: Settings → Pages → Source: "GitHub Actions" (documented in
+  the workflow header — the workflow cannot self-enable).
+- README: components table documents the hosted console + the one-time
+  enablement step; quickstart mentions the hosted copy.
+- Claims audit fixes: `~30 rules` → **31 built-in rules** (+ 22 semgrep
+  rules stated in docs/semgrep.md context); `~100 parameter sets` →
+  **104 parameter sets** (docs/architecture.md); removed the unverifiable
+  "TestPyPI periodically wipes its database" bullet from
+  docs/publishing.md. Verified claims left untouched because they are
+  test-backed: byte-identical engine parity (TestDeepParity), "tested in
+  CI" schema validation (jsonschema in ci.yml, `-k official`),
+  "nothing is uploaded anywhere" (gh-loader only downloads), gh-loader
+  capabilities (7 mocked Playwright scenarios incl. blob-API fallback,
+  quota display, and a token-leak assertion).
+
+**How / commands run (verification):**
+```
+python3 scripts/sync_data.py --check        # OK
+aidc-scan                                   # all scanners clean
+PYTHONPATH=cli python -m pytest cli/tests tests/e2e   # 170 passed
+git ls-files console/js                     # data.js + demo-data.js tracked (Pages gets them)
+grep -E '(src|href)="https?://' console/index.html   # no matches (offline audit)
+# Pages-action SHAs verified: git ls-remote + cat-file peel -> commit objects
+```
+
+**Notes / follow-ups:**
+- Pages URL `https://cyfinoid.github.io/CyPQCReady/` is only live after
+  the one-time enablement and the first push to `main`; README phrased
+  accordingly (under-commit).
+- The deploy workflow intentionally does NOT run the test suite (ci.yml
+  already gates every push); it runs the freshness + offline audits only.
+
+---
+
+## 2026-12-22 — PyPI Trusted Publishing for the CLI (ship only `cli/`)
+
+**Summary:** The Python CLI is now a self-contained PyPI distribution and
+publishes through GitHub Actions Trusted Publishing (OIDC, no API tokens).
+A release-job audit machine-enforces "only the `cypqcready` package ships".
+
+**Why:** The maintainer plans to enable Trusted Publishing and asked that
+only the specific portion (the CLI) be shipped, leaving the console, semgrep
+packs, examples, and docs repository-only.
+
+**What changed:**
+- `cli/pyproject.toml` modernized: PEP 639 SPDX license expression
+  (`license = "Apache-2.0"`, `license-files`, `setuptools>=77` — the
+  deprecated `license = {text=…}` form breaks builds under current
+  setuptools), package-local `README.md` (replacing `../README.md`, which
+  made builds fail from the monorepo subdirectory:
+  "Cannot access '/workspace/cli/../README.md'"), explicit
+  `include = ["cypqcready*"]` package filter, project URLs.
+- `cli/README.md` (PyPI-facing, CLI-only) and vendored `cli/LICENSE`
+  (drift-guarded by test against the root LICENSE).
+- `.github/workflows/release-pypi.yml`: on `v*` tags — version/tag
+  consistency guard, unit suite + selftest, build, `twine check`,
+  distribution-content audit (fails if anything outside `cypqcready/*` or
+  if runtime data files are missing), then
+  `pypa/gh-action-pypi-publish@76f52bc…` (v1.12.4, commit SHA verified via
+  `git ls-remote` + `cat-file` peel) with `id-token: write`,
+  `environment: pypi`, PEP 740 attestations.
+- `cli/tests/test_packaging.py`: builds wheel+sdist (`--no-isolation`,
+  skipped cleanly without `build`/setuptools≥77) and asserts the artifact
+  boundary (only `cypqcready*`, runtime data bundled, no repo directories,
+  entry point present) plus the license-file drift guard.
+- `docs/publishing.md`: one-time pending-publisher setup (project `cypqcready`,
+  workflow `release-pypi.yml`, environment `pypi`), release flow, local
+  dry-run; README Development section links it; CHANGELOG bullets added.
+
+**How / commands run (verification):**
+```
+python3 -m build --sdist --wheel cli/          # succeeded after fixes
+python -m zipfile -l cli/dist/*.whl            # only cypqcready/* + dist-info
+python -m twine check cli/dist/*               # PASSED (both artifacts)
+pip install cli/dist/*.whl && cypqcready selftest  # OK from foreign cwd
+PYTHONPATH=cli python -m pytest cli/tests tests/e2e   # all green
+aidc-scan                                      # clean
+```
+
+**Notes / follow-ups:**
+- The environment name (`pypi`) and workflow filename (`release-pypi.yml`)
+  are part of the PyPI trusted-publisher binding — renaming either requires
+  re-registering the publisher on PyPI.
+- First successful publish auto-creates the `cypqcready` project from the
+  pending-publisher record; no manual project creation needed.
+- Release flow requires maintainer-run git commands (see the repo's git
+  workflow rule): bump version → commit → tag `v<version>` → push tag.
+
+---
+
+## 2026-12-21 — CyPQCReady 0.1.0: initial platform (console + CLI + semgrep rules)
+
+**Summary:** Built the complete post-quantum readiness platform: a fully
+client-side web console, a stdlib-only Python CLI, CycloneDX 1.7/1.6 + SPDX
+3.0.1 CBOM emission, SARIF, semgrep rule packs, and a shared detection
+registry — with enforced Python↔JS engine parity.
+
+**Why:** The project goal is enterprise readiness for the post-quantum era:
+discovery, identification, classification, and upgrade planning for
+cryptographic assets, aligned with NIST IR 8547 (final, October 2026) and
+federal deadlines (EO 14412 / OMB M-26-15: PQ key establishment by
+2030-12-31, signatures by 2031-12-31; disallowance after 2035).
+
+**Research performed first (all claims verified against sources):**
+- CycloneDX **1.7** JSON schema (`bom-1.7.schema.json` +
+  `cryptography-defs.schema.json`) fetched and parsed: `cryptoProperties`
+  shape, `cryptographic-asset` component type, `evidence.occurrences`,
+  `algorithmFamily` registry enum, primitives incl. `kem`/`combiner`;
+  **1.6** schema diffed (top-level `oid`, no `algorithmFamily`).
+- SPDX: `spdx-spec@3.0.1` JSON-LD example + `spdx-context.jsonld` verified
+  (`CreationInfo`, `SpdxDocument`, `software_Sbom`, `software_Package`,
+  `Relationship`, `extension_CdxPropertiesExtension`/`CdxPropertyEntry`).
+  Confirmed **no normative crypto profile exists in SPDX 3.0.1**; the SPDX
+  Cryptography Group's Cryptographic Algorithms List (CC0, 148 algorithms)
+  is the curated vocabulary → adopted as `calId` cross-references.
+- **NIST IR 8547 final (Oct 27, 2026)** PDF downloaded; Tables 1–8
+  extracted: transition status "deprecated after 2030 / disallowed after
+  2035" for ECDSA/EdDSA/RSA/DH/ECDH; ML-KEM-512/768/1024 = cats 1/3/5
+  (768 = NIST-recommended default); ML-DSA-44/65/87 = cats 2/3/5; SLH-DSA
+  12 sets; LMS/XMSS approved (stateful caveat); **Falcon absent from
+  approved list** → modeled `pending`; TDEA + SHA-1 disallowed by 2030.
+- **NIST CSOR** algorithm-registration page (updated Sept 2026): verified
+  OIDs for ML-KEM (`2.16.840.1.101.3.4.4.1-3`), ML-DSA pure
+  (`…4.3.17-19`) and SLH-DSA pure (`…4.3.20-31`), AES/SHA arcs, HMAC-SHA3
+  and KMAC. OIDs not verifiable this session were **omitted** (e.g.
+  ChaCha20, LMS/XMSS, FFDHE) per the no-memory-tables rule.
+- Playwright + Chromium installed in `/tmp/opencode/venv` for browser
+  testing (headless shell 161, arm64; needed `libatomic1`, `libglib2.0-0t64`
+  and friends via sudo apt).
+- 12 reference projects in `references/` analyzed (CryptoMon classifier +
+  OID tables, quantumready scoring, PQC-Toolkit replacement map,
+  cryptobom-forge SARIF→CBOM, cbomkit CEL policies, CBOM schema lineage,
+  TLS-Data-Gatherer criteria, noble-post-quantum parameter sets, PQCTools
+  landscape). No reference code copied; `references/` is gitignored.
+
+**What changed (component-by-component):**
+- `data/registry.json` (source of truth): ~100 parameter sets with
+  primitive/family/OID/classicalBits/nistCategory/impact/pqc/hybrid/status/
+  transition/replacement/calId; alias table (longest-first normalization);
+  cipher-suite token tables (kex/enc/mac + TLS 1.3); IR 8547 timeline.
+- `data/rules.json` (source of truth): 31 rules across code+config — RSA
+  (key-size extraction + escalation), ECC (curve resolution), DH, DSA, MD5,
+  SHA-1, DES/3DES, RC4, weak ciphers, AES-128 (Grover), ECB, static-RSA
+  suites, legacy TLS, export ciphers, ML-KEM/ML-DSA/SLH-DSA/Falcon/hybrid/
+  stateful PQ, private keys, certificates, nginx/sshd/ipsec/openssl
+  analyzers (7 structured analyzers), JKS/keystores. Cross-engine regex
+  constraints documented (no lookbehind, `ci` flag field, `m` flag).
+- `scripts/sync_data.py`: single command regenerates `cli/cypqcready/data/*`
+  and `console/js/data.js` + `console/js/demo-data.js`; `--check` mode for
+  CI freshness gates.
+- `cli/cypqcready/`: `engine.py` (scanner, analyzers, classifier, scoring,
+  roadmap, deterministic ordering), `emit_cdx.py` (1.7/1.6),
+  `emit_spdx.py` (3.0.1 + crypto extension), `emit_sarif.py` (2.1.0),
+  `emit_report.py` (markdown), `semgrep_import.py` (metadata contract +
+  `requires login` snippet workaround), `validate.py` (CDX/SPDX/inventory
+  structural validation), `cli.py` (argparse: scan / import-semgrep /
+  validate / selftest; exit codes 0/1/2), `util.py` (FNV-1a parity,
+  deterministic pseudo-UUIDs), `pyproject.toml` (stdlib-only wheel).
+- `console/`: `index.html` (5-tab console), `css/style.css`,
+  `js/core.js` (full engine mirror + all four emitters + validators +
+  semgrep/SARIF/CBOM importers), `js/app.js` (UI, drag-drop, exports),
+  `test/selftest.html` (50 browser unit assertions with CLI golden values).
+- `semgrep/`: `cypqcready-code.yml` (14 rules, 9 languages),
+  `cypqcready-configs.yml` (8 generic rules) with `metadata.cypqcready`
+  contract.
+- `examples/demo-app`: deliberately vulnerable corpus (Python/JS/Java/Go/C +
+  nginx/sshd/ipsec/openssl configs + PEM fixtures + a "good" service) —
+  drives goldens, semgrep tests, and the console demo.
+- `tests/e2e/test_console.py`: 8 Playwright tests incl. `TestDeepParity`
+  (JS vs Python byte-identical inventory + CBOM 1.7/1.6 + SPDX + SARIF +
+  report), demo flow, imports, downloads, doc screenshot.
+- `cli/tests/`: 142 unittests (engine, analyzers, scanner, emitters,
+  semgrep import incl. real-semgrep skip-if-absent, validator, CLI e2e,
+  golden regression, data-sync guard). 90% line coverage on the package.
+- Docs: `README.md`, `docs/architecture.md`, `docs/cbom-guide.md`,
+  `docs/spdx3-guide.md`, `docs/readiness-methodology.md`,
+  `docs/semgrep.md`, `semgrep/README.md`, `CONTRIBUTING.md`, `NOTICE.md`,
+  `LICENSE` (Apache-2.0), `.github/workflows/ci.yml`.
+- Repo hygiene: `.gitignore` (references/, venv, caches), root `conftest.py`.
+
+**Errors encountered & resolution (highlights):**
+- semgrep rejects `null` metadata values → dropped `algorithm: null` keys;
+  importer falls back to alias resolution.
+- semgrep OSS returns the literal `requires login` in `extra.lines` →
+  importer reads the matched line from the local file (documented cwd
+  requirement), with graceful fallback when unreadable.
+- CycloneDX 1.6/1.7 use `relatedCryptoMaterialProperties.type:
+  "private-key"` (kebab), not IBM CBOM 1.4's `privateKey` — caught by
+  official-schema validation, fixed, now 0 errors on both schema versions.
+- JS `fnv1a32` diverged from Python on empty input (signed-int32 overflow)
+  → added `>>> 0` normalization; parity vectors now locked in tests.
+- `sshd_config` (no extension) was skipped by the extension-only kind map →
+  added `fileNames` kind resolution to both engines (findings on the demo
+  corpus rose 65 → 89; goldens updated deliberately).
+- `ECDHE` suite tokens were misclassified as finite-field DH → moved to the
+  ECC rule (correctly resolves `ECDH-Generic`).
+- Cipher-token lookup failed on `TLS_RSA_WITH_AES_256_GCM_SHA384`
+  (underscore variance) → normalized alnum-only lookup tables in both
+  engines.
+- Python `_occurrences` read a nonexistent `_findings` asset key → switched
+  to `findingIds` (matching JS); parity restored.
+- Chromium on arm64 needed system libs; playwright `install-deps` +
+  targeted apt installs resolved it.
+- A stale file:// HTTP cache in the module-scoped Playwright browser made
+  tests read old JS bundles → browser fixture made function-scoped
+  (fresh profile per test).
+- Demo-data paths were repo-relative while CLI scans are corpus-relative →
+  demo bundle now uses corpus-relative paths so console demo output equals
+  `cypqcready scan examples/demo-app`.
+
+**Fresh-eyes review round (post-implementation):**
+An independent reviewer subagent audited the full tree against the AGENTS.md
+checklist and reported 3 MAJOR + 8 MINOR findings — all fixed and
+regression-tested:
+- M1: dropped CycloneDX CBOM files took the source-scan path instead of the
+  importer (`app.js` only routed inventory/semgrep/sarif) → all four
+  importable formats route to `importDoc`; mixed drops now explain what was
+  ignored; e2e `test_cbom_file_import` added.
+- M2: imported-JSON fields interpolated into `innerHTML` unescaped
+  (timeline date/kind, classification chips, severity badges, finding
+  lines, roadmap phase) → all escaped, and CSS-class tokens are built from
+  fixed allowlists (`safeToken`); e2e `test_imported_json_cannot_inject_html`
+  proves an `<img onerror>` payload stays inert text.
+- M3: the CI schema-validation step was vacuous (jsonschema not installed →
+  test skipped) and only covered 1.7 → jsonschema added to CI and the test
+  now validates **both** 1.7 and 1.6 against the official schemas.
+- m1: hyphenated alias keys (`hmac-sha1`, `aes-128-cbc`, `des-ede3`, …)
+  could never match after lookup normalization; keys are now normalized at
+  load in both engines (9 dead keys revived; wrong-target resolutions
+  fixed). Parity asserts added to the browser selftest.
+- m2: semgrep-import truncation used raw slices in Python vs `truncate`
+  (ellipsized) in JS → both use the shared truncate semantics; unit test
+  locks it.
+- m3: `--quiet` was accepted but unused, and `-o` with table-only created a
+  stray directory → `--quiet` suppresses the table, and `-o` writes the
+  table as `cypqcready.txt`; tests added.
+- m4: argparse usage errors exited 2 (the policy-breach code) → custom
+  `Parser.error` exits 1; test added.
+- m5: stale references removed (`.semgrepignore` comment, "strips
+  namespaces" claim, CYPQCREADY_SEMGREP listed under CLI instead of tests).
+- m6: foreign `metadata.cypqcready.severity` values crashed
+  `build_readiness` with KeyError → importers sanitize to the enum
+  (`sanitize_severity` / `sanitizeSeverity`); tests added on both engines.
+- m7: parity gaps — `bytes` now UTF-8 length in both engines; JS `slugify`
+  strips combining marks + non-ASCII exactly like Python; browser drops
+  count binary files in `binaryFiles`.
+- m8: CBOM import mapped `related-crypto-material` to an unknown `@material`
+  bucket that re-exported as a bogus `algorithm` component → `@material`
+  is now a first-class pseudo-asset with proper
+  `related-crypto-material` typing in both emitters.
+
+**Security gate:** `aidc-scan` initially flagged the intentionally
+vulnerable demo fixtures (`examples/demo-app/**`: MD5, weak RSA, legacy TLS,
+synthetic PEM). Since that corpus exists to attract detectors, each flagged
+line carries an inline `nosemgrep` marker (our own regex engine ignores the
+markers and still reports everything — golden counts unchanged). Product
+findings from the same scan were fixed properly: CI actions pinned to
+commit SHAs verified via `git ls-remote` + `git cat-file -t` (commit
+objects), `persist-credentials: false`, schema fetch moved from
+`urllib` to a literal-whitelist `curl`, favicon moved to a local file,
+`nosemgrep` justifications on the two data-driven `new RegExp` call sites
+(patterns come from the bundled registry, never user input). Final gate:
+**all scanners clean**.
+
+**Review record** (`aidc-review-record` unavailable in this environment —
+recorded here instead): fresh-eyes review findings — 3 MAJOR (CBOM drop
+import unreachable; innerHTML XSS via imported JSON; vacuous CI
+schema-validation step) + 8 MINOR (dead alias keys, truncate parity,
+`--quiet`/`-o` table, usage exit code, stale doc refs, foreign-severity
+KeyError, utf8/slugify/binaryFiles parity, `@material` pseudo-asset).
+**Disposition: all 11 fixed** with regression tests (suite: 158 passed;
+coverage 91%). **No deferrals.** Product-side `aidc-scan` findings fixed
+properly; demo-fixture findings carry intentional inline `nosemgrep`
+markers with rationale (builtin engine unaffected). Self-review of the
+full diff found and fixed earlier, pre-review: engine path-exclusion
+substring bug, f-string syntax error, dead except clause, `ECDHE`
+misclassification, `sshd_config` extension gap, signed-int32 `fnv1a32`
+divergence, stale-cache test flake, duplicate-OID over-strict selftest
+check.
+
+**How / commands run (verification):**
+```
+python3 scripts/sync_data.py --check                 # freshness gate: OK
+PYTHONPATH=cli python -m pytest cli/tests tests/e2e  # 150 passed
+PYTHONPATH=cli coverage run --source=cli/cypqcready -m pytest cli/tests
+coverage report                                      # TOTAL 90%
+pip install ./cli && cypqcready selftest             # registry/rules OK
+cypqcready scan examples/demo-app --fail-on high     # exit 2 (expected)
+semgrep scan --config semgrep/ examples/demo-app --json
+cypqcready import-semgrep semgrep.json --format cbom && cypqcready validate cbom.json
+# official-schema validation (jsonschema): CycloneDX 1.7 → 0 errors; 1.6 → 0 errors
+```
+
+**Notes / follow-ups:**
+- Score saturation at F is intentional (measures remaining migration work);
+  documented in the methodology.
+- SPDX crypto assets use the standard Extension mechanism pending a
+  normative SPDX profile; the property set is documented for mechanical
+  upgrade.
+- Deferred: SARIF *input* parsing in the CLI (console already imports it),
+  certificate file parsing (PEM discovery only), VEX-style delta reports
+  between scans.
+

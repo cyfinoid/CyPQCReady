@@ -1,0 +1,98 @@
+# Changelog
+
+All notable changes to this project are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Keep this file high-level: one bullet per user-visible change, grouped under the
+right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
+`DETAILED_CHANGELOG.md` instead.
+
+## [Unreleased]
+
+### Added
+
+- **TestPyPI dry runs via `workflow_dispatch`** (`release-pypi.yml`, pattern
+  from cyfinoid/keychecker): manual trigger with a `version` input (e.g.
+  `0.1.1.dev0`) rewrites the version in `cli/pyproject.toml` before build and
+  publishes **only** to TestPyPI — production `pypi` is now gated to tag
+  pushes, so a manual run can never reach PyPI and dry runs no longer need
+  throwaway tags.
+- **Post-publish install verification** in `release-pypi.yml` (both indexes):
+  the exact uploaded version is installed back off the index with pip and
+  uv, then `cypqcready --version` + `selftest` must pass and match — catches
+  broken/mismatched uploads before a human notices. Includes a small retry
+  loop for index CDN propagation. pipx deliberately skipped: pipx ≥1.19
+  resolves through uv, so it adds no second resolver beyond the uv pass
+  (upstream makes its pipx pass meaningful via exact pin +
+  `unsafe-best-match` — the uv invocation run directly here).
+- **Least-privilege token permissions** in `release-pypi.yml`: top-level
+  `permissions: {}` (no default) with `contents: read` per job — matches
+  the keychecker hardening pattern.
+- `docs/publishing.md` — workflow_dispatch dry-run instructions and the
+  post-publish verification step.
+
+### Fixed
+
+- `cypqcready.__version__` — the CLI `--version` (and the version embedded
+  in CBOM/SPDX/SARIF/report output) is now resolved at import time from
+  installed-distribution metadata, falling back to `cli/pyproject.toml` in
+  source trees; it was a hardcoded `0.1.0` constant that silently went
+  stale on every release bump. Guarded by a new packaging test.
+
+- **Selective GitHub repo scanning** (console gh-loader): a GitHub token is
+  now **mandatory** and big repositories are no longer downloaded whole.
+  A tree listing plus pointed code-search queries rank crypto-relevant
+  files (search hits → crypto-named paths → configs → general fill), the
+  ranked plan is shown for **explicit confirmation** before fetching
+  (cap default 300, adjustable 25–1000), and fetches can be cancelled
+  mid-run.
+- **GitHub Pages deployment for the web console** (`deploy-pages.yml`):
+  deploys `console/` on `console/`-affecting changes, gates on fresh data
+  bundles (`sync_data.py --check`) and the offline-capability audit; needs
+  one-time "Source: GitHub Actions" enablement in repo settings.
+- **Claims audit** (under-promise, over-perform pass): replaced
+  approximations with measured figures (31 built-in rules, 22 semgrep
+  rules, 104 registry parameter sets) and removed one unverifiable claim
+  (TestPyPI database wipes).
+- **PyPI Trusted Publishing** for the Python CLI: `release-pypi.yml` builds
+  `cli/` on version tags, audits that artifacts contain **only** the
+  `cypqcready` package, and publishes via OIDC (`id-token: write`, PEP 740
+  attestations) — no API tokens.
+- Self-contained, installable CLI distribution: package-specific README and
+  vendored LICENSE (with drift guard), SPDX license expression
+  (PEP 639), explicit `include = ["cypqcready*"]` package filter, project
+  URLs, and artifact-boundary packaging tests.
+- `docs/publishing.md` — one-time pending-publisher setup, release flow,
+  and local dry-run instructions.
+
+- **CyPQCReady 0.1.0** — post-quantum readiness platform: crypto asset
+  discovery, IR 8547 classification, and CBOM generation.
+  - Fully client-side web console (`console/`): scans a GitHub repo you
+    point it at (branch/subdir; optional no-scope token just to raise the
+    API quota) or local files / semgrep/SARIF/CBOM JSON imports; dashboard,
+    inventory, findings, 5-phase roadmap, and one-click exports; zero
+    dependencies, works offline from `file://`.
+  - `cypqcready` CLI (Python, stdlib-only): `scan` (table/json/cbom/spdx/
+    sarif/report, `--fail-on` CI gate, deterministic outputs),
+    `import-semgrep`, `validate`, `selftest`.
+  - CycloneDX **1.7** and 1.6 CBOM emission with `cryptoProperties`,
+    `evidence.occurrences`, and deterministic serial numbers; outputs
+    validate against the official CycloneDX JSON schemas.
+  - SPDX **3.0.1** JSON-LD emission with crypto assets on the standard
+    `extension_CdxPropertiesExtension` mechanism and SPDX CAL references.
+  - SARIF 2.1.0 output for GitHub code scanning.
+  - Semgrep rule packs (`semgrep/`) with a CBOM-ready `metadata.cypqcready`
+    contract for Python/JS/TS/Java/Go/C/C#/Ruby/PHP + config files.
+  - Algorithm registry (~100 parameter sets) with NIST CSOR OIDs, IR 8547
+    transition statuses, classical bits, and NIST PQC categories; SPDX CAL
+    cross-references (CC0).
+  - Deterministic Python↔JS engine parity, enforced by Playwright e2e tests
+    (byte-identical inventory/CBOM/SPDX/SARIF/report).
+  - Demo corpus (`examples/demo-app`), docs suite, CI workflow.
+
+### Changed
+
+- `cli/pyproject.toml` modernized: PEP 639 license expression
+  (`setuptools>=77`), package-local `README.md` (the previous
+  `../README.md` reference broke builds from the monorepo subdirectory).

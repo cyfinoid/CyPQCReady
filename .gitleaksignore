@@ -1,0 +1,17 @@
+# CyPQCReady — gitleaks baseline
+#
+# examples/demo-app is a deliberately vulnerable fixture corpus; its PEM
+# file is synthetic (body literally reads "DemoKeyMaterialNeverUseInProduction").
+# The private-key rule fires on the BEGIN header regardless of content, and
+# the same material is mirrored in the generated console bundle and a unit
+# test's inline fixture string. semgrep suppressions are handled inline via
+# `nosemgrep`; gitleaks has no inline mechanism, so fingerprints are listed
+# here.
+#
+# FINGERPRINTS CONTAIN THE COMMIT HASH. After any history rewrite
+# (fresh `git init`, rebase, squash), regenerate with:
+#
+#   gitleaks detect -v 2>/dev/null | grep '^Fingerprint:' | awk '{print $2}' | sort -u >> .gitleaksignore
+03693d59e182d9f56d5f238f28da63603ea0977f:cli/tests/test_engine.py:private-key:156
+03693d59e182d9f56d5f238f28da63603ea0977f:console/js/demo-data.js:private-key:4
+03693d59e182d9f56d5f238f28da63603ea0977f:examples/demo-app/secrets/legacy_server.key:private-key:1

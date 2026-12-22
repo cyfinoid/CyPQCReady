@@ -1,0 +1,345 @@
+# CyPQCReady semgrep rules — code detection
+#
+# Every rule carries metadata.cypqcready with the fields the CLI importer
+# (`cypqcready import-semgrep`) maps into the inventory and CBOM:
+#   ruleId, severity, category, algorithm, phase, label, recommendation
+#
+# Run:
+#   semgrep scan --config semgrep/cypqcready-code.yml path/to/repo --json
+#   cypqcready import-semgrep semgrep-output.json --format cbom -o cbom.json
+
+rules:
+  - id: cypqcready-rsa-usage
+    message: >
+      RSA public-key cryptography is quantum-vulnerable (Shor's algorithm).
+      NIST IR 8547 deprecates RSA after 2030 and disallows it after 2035.
+      Plan migration to ML-DSA-65 (signatures) / ML-KEM-768 (encryption),
+      with hybrid X25519MLKEM768 during transition.
+    severity: WARNING
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: rsa.generate_private_key(...)
+      - pattern: RSA.generate(...)
+      - pattern: rsa.GenerateKey(...)
+      - pattern: rsa.newkeys(...)
+      - pattern: $KEYGEN.RSA(...)
+      - pattern: forge.pki.rsa.generateKeyPair(...)
+      - pattern: RSA.generateKeyPair(...)
+      - pattern: rsa.GenerateKey($R, $B, ...)
+      - pattern: generate_rsa_keypair(...)
+      - pattern: crypto.rsa.generate(...)
+      - pattern: openssl_pkey_new(...)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-RSA-USE
+        severity: high
+        category: shor
+        algorithm: RSA-Generic
+        phase: 3
+        label: "RSA public-key cryptography"
+        recommendation: "Migrate to ML-DSA-65 (signatures) / ML-KEM-768 (encryption); hybrid X25519MLKEM768 during transition (IR 8547 Tables 2/4)."
+
+  - id: cypqcready-rsa-keygen-1024
+    message: >
+      RSA key generation with 1024-bit (or smaller) modulus - below the
+      112-bit security floor, already disallowed by SP 800-57.
+    severity: ERROR
+    languages: [python, javascript, typescript, go, java, c]
+    pattern-either:
+      - pattern: rsa.generate_private_key(public_exponent=..., key_size=1024, ...)
+      - pattern: RSA.generate(1024, ...)
+      - pattern: rsa.GenerateKey($R, 1024, ...)
+      - pattern: rsa.GenerateKey($R, 512, ...)
+      - pattern: $RSA.generateKeyPair(1024)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-RSA-USE
+        severity: critical
+        category: shor
+        algorithm: RSA-1024
+        phase: 1
+        label: "Weak RSA key generation (<2048-bit)"
+        recommendation: "RSA-1024 is disallowed (SP 800-57). Remove; use ML-DSA-65 for signatures at minimum."
+
+  - id: cypqcready-ecdsa-ecdh-usage
+    message: >
+      Elliptic-curve cryptography (ECDSA/ECDH) is quantum-vulnerable
+      (Shor). IR 8547 deprecates ECC after 2030, disallows after 2035.
+    severity: WARNING
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: ecdsa.generate_private_key(...)
+      - pattern: ec.generate_private_key(...)
+      - pattern: ecdsa.GenerateKey(...)
+      - pattern: ecdh.GenerateKey(...)
+      - pattern: elliptic.P256()
+      - pattern: elliptic.P384()
+      - pattern: elliptic.P521()
+      - pattern: KeyPairGenerator.getInstance("EC", ...)
+      - pattern: $ECDH.compute_secret(...)
+      - pattern: crypto.ecdh.generate(...)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-ECC-USE
+        severity: high
+        category: shor
+        algorithm: ECDH-Generic
+        phase: 3
+        label: "Elliptic-curve cryptography (ECDSA/ECDH)"
+        recommendation: "Key establishment: ML-KEM-768 (hybrid X25519MLKEM768 transitionally). Signatures: ML-DSA-65 (IR 8547 Tables 2/4)."
+
+  - id: cypqcready-ed25519-usage
+    message: >
+      EdDSA (Ed25519) signatures are quantum-vulnerable (Shor).
+      Deprecated after 2030, disallowed after 2035 (IR 8547 Table 2).
+    severity: WARNING
+    languages: [python, javascript, typescript, go, java, c, ruby]
+    pattern-either:
+      - pattern: Ed25519PrivateKey.generate()
+      - pattern: ed25519.GenerateKey(...)
+      - pattern: nacl.signing.SigningKey(...)
+      - pattern: KeyPairGenerator.getInstance("Ed25519", ...)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-ECC-USE
+        severity: high
+        category: shor
+        algorithm: Ed25519
+        phase: 3
+        label: "EdDSA (Ed25519) signatures"
+        recommendation: "Replace with ML-DSA-65 (FIPS 204); SLH-DSA for long-lived anchors."
+
+  - id: cypqcready-md5-usage
+    message: >
+      MD5 is collision-broken and prohibited in signatures. Replace with
+      SHA-384 (or SHA-256 for non-adversarial checksums).
+    severity: ERROR
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: md5.New()
+      - pattern: MD5(...)
+      - pattern: MessageDigest.getInstance("MD5")
+      - pattern: crypto.createHash("md5")
+      - pattern: Digest::MD5
+      - pattern: EVP_md5()
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-MD5
+        severity: critical
+        category: deprecated
+        algorithm: MD5
+        phase: 1
+        label: "MD5 hash"
+        recommendation: "Remove MD5: collision-broken. Use SHA-384 (or ML-DSA-mandated hashes for signatures)."
+
+  - id: cypqcready-sha1-usage
+    message: >
+      SHA-1 is deprecated (IR 8547 Table 8 note) and will be disallowed in
+      FIPS-validated modules after 2030.
+    severity: ERROR
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: hashlib.sha1(...)
+      - pattern: crypto.createHash("sha1")
+      - pattern: sha1.New()
+      - pattern: SHA1(...)
+      - pattern: MessageDigest.getInstance("SHA-1")
+      - pattern: EVP_sha1()
+      - pattern: Digest::SHA1
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-SHA1
+        severity: high
+        category: deprecated
+        algorithm: SHA-1
+        phase: 1
+        label: "SHA-1 hash"
+        recommendation: "Replace with SHA-384/SHA-256; signatures should move to ML-DSA."
+
+  - id: cypqcready-des-3des-usage
+    message: >
+      DES/3DES (TDEA) are broken/deprecated: 112-bit symmetric standards
+      are disallowed in 2030 (IR 8547) and TDEA is already restricted.
+    severity: ERROR
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: DES.new(...)
+      - pattern: triple_des(...)
+      - pattern: DESede
+      - pattern: Cipher.getInstance("DESede/...")
+      - pattern: Cipher.getInstance("DES/...")
+      - pattern: EVP_des_ede3_cbc()
+      - pattern: des.NewCipher(...)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-DES
+        severity: critical
+        category: deprecated
+        algorithm: 3DES-TDEA
+        phase: 1
+        label: "DES / 3DES / TDEA"
+        recommendation: "Replace with AES-256-GCM immediately."
+
+  - id: cypqcready-rc4-usage
+    message: RC4 is prohibited (RFC 7465, SP 800-131A). Remove it.
+    severity: ERROR
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: ARC4.new(...)
+      - pattern: RC4(...)
+      - pattern: Cipher.getInstance("RC4", ...)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-RC4
+        severity: critical
+        category: deprecated
+        algorithm: RC4
+        phase: 1
+        label: "RC4 stream cipher"
+        recommendation: "Remove RC4; use AES-256-GCM."
+
+  - id: cypqcready-aes-128-usage
+    message: >
+      AES-128 sits at NIST security category 1 (IR 8547 Table 6); Grover
+      halves effective key search. Move long-lived confidentiality to
+      AES-256.
+    severity: WARNING
+    languages: [python, javascript, typescript, go, java, c, csharp, ruby, php]
+    pattern-either:
+      - pattern: AES.new($K, AES.MODE_GCM, ...)
+      - pattern: aes128gcm
+      - pattern: Cipher.getInstance("AES_128/GCM/NoPadding", ...)
+      - pattern: Cipher.getInstance("AES/GCM/128", ...)
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-AES128
+        severity: medium
+        category: grover
+        algorithm: AES-128-GCM
+        phase: 4
+        label: "AES-128 usage"
+        recommendation: "Prefer AES-256 (category 5) for data with long confidentiality requirements."
+
+  - id: cypqcready-messagedigest-sha1-java
+    message: >
+      Java SHA-1 digest usage (covers non-literal getInstance variants via
+      string concat patterns).
+    severity: WARNING
+    languages: [java]
+    pattern: MessageDigest.getInstance($ALG).digest(...)
+    metavariable-regex:
+      metavariable: $ALG
+      regex: (?i).*sha-?1.*
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-SHA1
+        severity: high
+        category: deprecated
+        algorithm: SHA-1
+        phase: 1
+        label: "SHA-1 digest (Java)"
+        recommendation: "Replace with SHA-384; signatures move to ML-DSA."
+
+  - id: cypqcready-messagedigest-md5-java
+    message: MD5 digest usage in Java.
+    severity: ERROR
+    languages: [java]
+    pattern: MessageDigest.getInstance($ALG).digest(...)
+    metavariable-regex:
+      metavariable: $ALG
+      regex: (?i).*md5.*
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-MD5
+        severity: critical
+        category: deprecated
+        algorithm: MD5
+        phase: 1
+        label: "MD5 digest (Java)"
+        recommendation: "Remove MD5; use SHA-384."
+
+  - id: cypqcready-ml-kem-usage
+    message: >
+      ML-KEM (FIPS 203) post-quantum KEM detected. Verify it is FIPS 203
+      ML-KEM (not draft Kyber) and uses ML-KEM-768 or higher.
+    severity: INFO
+    languages: [python, javascript, typescript, go, java, c, rust]
+    pattern-either:
+      - pattern: ml_kem_768(...)
+      - pattern: MLKEM768(...)
+      - pattern: mlkem.new(...)
+      - pattern: pqcrypto.kem.ml_kem_768
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-MLKEM
+        severity: info
+        category: pq
+        algorithm: ML-KEM-768
+        phase: 0
+        label: "ML-KEM (FIPS 203) usage"
+        recommendation: "Verify FIPS 203 conformance and parameter set."
+
+  - id: cypqcready-ml-dsa-usage
+    message: ML-DSA (FIPS 204) post-quantum signature detected.
+    severity: INFO
+    languages: [python, javascript, typescript, go, java, c, rust]
+    pattern-either:
+      - pattern: ml_dsa_65(...)
+      - pattern: MLDSA65(...)
+      - pattern: pqcrypto.sign.ml_dsa_65
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-MLDSA
+        severity: info
+        category: pq
+        algorithm: ML-DSA-65
+        phase: 0
+        label: "ML-DSA (FIPS 204) usage"
+        recommendation: "Verify FIPS 204 conformance and parameter set."
+
+  - id: cypqcready-hybrid-kex-usage
+    message: Hybrid PQ+classical key exchange detected (X25519MLKEM768 family).
+    severity: INFO
+    languages: [generic]
+    pattern-regex: (?i)(x25519mlkem768|mlkem768x25519|x25519kyber768|sntrup761x25519)
+    paths:
+      exclude:
+        - "*.md"
+    metadata:
+      category: security
+      technology: [cryptography]
+      cypqcready:
+        ruleId: CQR-HYBRID-KEX
+        severity: info
+        category: hybrid
+        algorithm: X25519MLKEM768
+        phase: 0
+        label: "Hybrid PQ key exchange"
+        recommendation: "Prefer ML-KEM-based hybrids; upgrade X25519Kyber768Draft00 targets."

@@ -1,0 +1,40 @@
+# CyPQCReady — untracked artifacts
+
+# Third-party reference projects (copied in for study; have their own licenses)
+references/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv-qa/
+venv/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node / build artifacts (none expected — console is dependency-free)
+node_modules/
+
+# Python build artifacts
+cli/build/
+cli/dist/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local scratch
+*.log
+
+# aidc agent scaffolding — local only, never published
+AGENTS.md
+CLAUDE.md
+logs/
+.aidc/
+
+# Python build artifacts
+*.egg-info/
+dist/
+build/

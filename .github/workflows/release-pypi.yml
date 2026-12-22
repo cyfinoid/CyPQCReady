@@ -1,0 +1,368 @@
+name: release-pypi
+
+# Publishes ONLY the Python CLI distribution (cli/) as the `cypqcready`
+# distribution, using Trusted Publishing (OIDC — no API tokens):
+#   1. build + test + audit  (one artifact set)
+#   2. publish to TestPyPI   (environment: testpypi — dry run)
+#   3. publish to PyPI       (environment: pypi — production)
+#
+# Two trigger modes (pattern from cyfinoid/keychecker publish.yml):
+#   1. Tag push (v*): full pipeline — TestPyPI dry run, then production
+#      PyPI. The pipeline fails if the tag and package version disagree.
+#   2. workflow_dispatch: TestPyPI ONLY. The version input (e.g. a dev
+#      version like 0.1.1.dev0) is rewritten into cli/pyproject.toml before
+#      the build, so the same content can be dry-run repeatedly without
+#      cutting throwaway tags. Production PyPI is skipped by design.
+#
+# One-time setup (see docs/publishing.md) — BOTH registries need a pending
+# publisher, and the ENVIRONMENT name differs between them:
+#   test.pypi.org → project `cypqcready`, owner `cyfinoid`, repo
+#                   `CyPQCReady`, workflow `release-pypi.yml`, env `testpypi`
+#   pypi.org      → project `cypqcready`, owner `cyfinoid`, repo
+#                   `CyPQCReady`, workflow `release-pypi.yml`, env `pypi`
+#
+# Tip: for repeated TestPyPI dry runs of the same content, use a dev
+# version (e.g. 0.1.1.dev0) — each (project, version) can only be uploaded
+# once per index.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish to TestPyPI (e.g., 0.1.1.dev0)'
+        required: true
+        default: '0.1.1.dev0'
+
+# Security: no default token permissions — each job grants only what it
+# needs (pattern from cyfinoid/keychecker publish.yml).
+permissions: {}
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Tag must match package version
+        if: github.event_name == 'push'
+        run: |
+          VERSION=$(grep -m1 '^version' cli/pyproject.toml | sed 's/.*"\(.*\)"/\1/')
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match package version ${VERSION}"
+            exit 1
+          fi
+          echo "releasing cypqcready ${VERSION}"
+
+      - name: Set requested version (dispatch dry run)
+        # Dispatch path only: rewrite the package version so the same
+        # content can be dry-run on TestPyPI under a fresh dev version
+        # without cutting a throwaway tag. The input is validated against a
+        # PEP 440-style pattern before it reaches sed (it arrives via env,
+        # so shell injection is not possible, but a malformed version would
+        # otherwise produce a confusing build failure later).
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          if ! printf '%s' "$VERSION_INPUT" | \
+              grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(\.dev[0-9]+|(a|b|rc)[0-9]+)?$'; then
+            echo "version input '$VERSION_INPUT' is not a PEP 440-style version"
+            echo "expected something like 0.1.1, 0.1.1.dev0 or 0.1.1rc1"
+            exit 1
+          fi
+          sed -i "s/^version = \".*\"/version = \"${VERSION_INPUT}\"/" cli/pyproject.toml
+          if ! grep -q "^version = \"${VERSION_INPUT}\"$" cli/pyproject.toml; then
+            echo "version rewrite failed — cli/pyproject.toml no longer matches '^version = \"...\"'"
+            grep -n "^version" cli/pyproject.toml || true
+            exit 1
+          fi
+          echo "building cypqcready ${VERSION_INPUT} for TestPyPI dry run"
+          grep -m1 '^version' cli/pyproject.toml
+
+      - name: Install test/build tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest build twine jsonschema "setuptools>=77"
+
+      - name: Unit suite + selftest
+        run: |
+          PYTHONPATH=cli python -m pytest cli/tests -q
+          pip install ./cli
+          cypqcready selftest
+          cypqcready --version
+
+      - name: Build sdist + wheel
+        run: python -m build --sdist --wheel cli/
+
+      - name: Metadata check
+        run: python -m twine check cli/dist/*
+
+      - name: Audit distribution contents (ship ONLY the CLI portion)
+        run: |
+          python3 - <<'PY'
+          import glob, pathlib, sys, tarfile, zipfile
+
+          # Positive boundary check:
+          #   WHEEL: every entry lives under cypqcready/ or the dist-info
+          #   dir, and the bundled runtime data is present. That alone
+          #   forbids any repository-only directory (console/, semgrep/,
+          #   examples/, tests/, repo data/, ...).
+          #   SDIST: one version root containing exactly {cypqcready/,
+          #   tests/, cypqcready.egg-info/, README.md, LICENSE,
+          #   pyproject.toml, setup.cfg}.
+          failures = []
+
+          for whl in sorted(glob.glob("cli/dist/*.whl")):
+              names = zipfile.ZipFile(whl).namelist()
+              for n in names:
+                  seg = n.split("/")[0]
+                  if seg != "cypqcready" and not seg.startswith("cypqcready-"):
+                      failures.append(f"{whl}: unexpected entry {n}")
+              for required in ("cypqcready/data/registry.json",
+                               "cypqcready/data/rules.json"):
+                  if required not in names:
+                      failures.append(f"{whl}: runtime data missing: {required}")
+
+          allowed_root_files = {"PKG-INFO", "README.md", "LICENSE",
+                                "pyproject.toml", "setup.cfg"}
+          allowed_dirs = {"cypqcready", "tests", "cypqcready.egg-info"}
+
+          for sdist in sorted(glob.glob("cli/dist/*.tar.gz")):
+              version = pathlib.Path(sdist).name[len("cypqcready-"):-len(".tar.gz")]
+              root = f"cypqcready-{version}"
+              names = []
+              for m in tarfile.open(sdist).getmembers():
+                  n = m.name
+                  names.append(n)
+                  if n == root:
+                      continue
+                  if not n.startswith(root + "/"):
+                      failures.append(f"{sdist}: entry outside version root: {n}")
+                      continue
+                  first = n[len(root) + 1:].split("/")[0]
+                  if first not in allowed_dirs | allowed_root_files:
+                      failures.append(f"{sdist}: unexpected entry {first} ({n})")
+              if not any(n.endswith("cypqcready/data/registry.json") for n in names):
+                  failures.append(f"{sdist}: runtime data (registry.json) missing")
+
+          if failures:
+              print("DISTRIBUTION AUDIT FAILED:")
+              print("\n".join("  - " + f for f in failures))
+              sys.exit(1)
+          print("distribution audit OK: only the cypqcready CLI portion ships")
+          PY
+
+      - name: Upload distribution artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cypqcready-dist
+          path: cli/dist/*
+          if-no-files-found: error
+
+  publish-testpypi:
+    # Dry run against test.pypi.org. Requires a pending publisher registered
+    # on TESTPYPI with environment name `testpypi` (see docs/publishing.md).
+    # Runs for BOTH trigger modes; on workflow_dispatch the uploaded version
+    # is the dispatch input, on tag pushes it is the tag.
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    environment: testpypi
+    permissions:
+      contents: read
+      id-token: write # OIDC — Trusted Publishing
+    steps:
+      - name: Download distribution artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cypqcready-dist
+          path: dist
+
+      # Pin the verification interpreter to the build job's Python, and
+      # install uv explicitly — neither the runner image nor any step in
+      # this job provides it (same toolchain setup as keychecker's
+      # publish.yml, where this verification pattern originates).
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false # ephemeral verify job — nothing to cache
+
+      - name: Publish to TestPyPI (Trusted Publishing / OIDC)
+        uses: pypa/gh-action-pypi-publish@76f52bc884231f62b9a034ebfe128415bbaabdfc # v1.12.4
+        with:
+          packages-dir: dist
+          repository-url: https://test.pypi.org/legacy/
+          attestations: true
+
+      - name: Verify installation from TestPyPI
+        # Post-publish smoke test (pattern from cyfinoid/keychecker
+        # publish.yml): install the exact uploaded version back off the
+        # index with two independent resolvers and confirm the CLI runs.
+        # --pre is required on the dispatch path (dev/rc versions are
+        # pre-releases per PEP 440) and harmless for stable pins.
+        # pipx is deliberately skipped: pipx >=1.19 resolves packages
+        # through uv, so a plain pipx install would add no independent
+        # resolver beyond the uv pass below (keychecker makes its pipx
+        # pass meaningful with an exact pin + unsafe-best-match — that is
+        # precisely the uv invocation we run directly).
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            EXPECTED="$VERSION_INPUT"
+          else
+            EXPECTED="${GITHUB_REF_NAME#v}"
+          fi
+          echo "expected version: $EXPECTED"
+
+          install_with_retries() {
+            # Fresh uploads can lag behind the simple index CDN for a few
+            # seconds; retry instead of failing the job on propagation.
+            for attempt in 1 2 3 4 5; do
+              if "$@"; then return 0; fi
+              if [ "$attempt" = 5 ]; then
+                echo "install failed after 5 attempts: $*"
+                return 1
+              fi
+              echo "attempt $attempt failed — index may still be propagating, retrying in 15s"
+              sleep 15
+            done
+          }
+
+          echo "verifying with pip (venv)..."
+          python -m venv verify-pip-env
+          source verify-pip-env/bin/activate
+          install_with_retries pip install --pre \
+            --index-url https://test.pypi.org/simple/ \
+            --extra-index-url https://pypi.org/simple/ \
+            "cypqcready==$EXPECTED"
+          PIP_VERSION=$(cypqcready --version | awk '{print $2}')
+          cypqcready selftest > /dev/null
+          deactivate
+          rm -rf verify-pip-env
+          echo "pip verification passed (installed: $PIP_VERSION)"
+
+          echo "verifying with uv (second resolver)..."
+          install_with_retries uv tool install \
+            --index https://test.pypi.org/simple/ \
+            --extra-index https://pypi.org/simple/ \
+            --index-strategy unsafe-best-match \
+            "cypqcready==$EXPECTED"
+          UV_VERSION=$(cypqcready --version | awk '{print $2}')
+          cypqcready selftest > /dev/null
+          uv tool uninstall cypqcready
+          echo "uv verification passed (installed: $UV_VERSION)"
+
+          if [ "$PIP_VERSION" != "$EXPECTED" ] || [ "$UV_VERSION" != "$EXPECTED" ]; then
+            echo "version mismatch — the upload or its metadata is broken"
+            echo "  expected: $EXPECTED"
+            echo "  pip:      $PIP_VERSION"
+            echo "  uv:       $UV_VERSION"
+            exit 1
+          fi
+          echo "all installed versions match: $EXPECTED"
+
+  publish-pypi:
+    # Production. Gate this job by protection rules on the `pypi`
+    # environment (Settings → Environments → pypi → Required reviewers)
+    # so real publishes need a human click after TestPyPI looks good.
+    # Tags only — a manual dispatch never reaches production.
+    runs-on: ubuntu-latest
+    needs: [build-and-test, publish-testpypi]
+    if: github.event_name == 'push'
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # OIDC — Trusted Publishing
+    steps:
+      - name: Download distribution artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cypqcready-dist
+          path: dist
+
+      # Same pinned toolchain as the TestPyPI job (see comment there).
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false # ephemeral verify job — nothing to cache
+
+      - name: Publish to PyPI (Trusted Publishing / OIDC)
+        uses: pypa/gh-action-pypi-publish@76f52bc884231f62b9a034ebfe128415bbaabdfc # v1.12.4
+        with:
+          packages-dir: dist
+          attestations: true
+
+      - name: Verify installation from PyPI
+        # Same smoke test against the production index (stable versions
+        # only — no --pre needed on the tag path).
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          EXPECTED="${RELEASE_TAG#v}"
+          echo "expected version: $EXPECTED"
+
+          install_with_retries() {
+            for attempt in 1 2 3 4 5; do
+              if "$@"; then return 0; fi
+              if [ "$attempt" = 5 ]; then
+                echo "install failed after 5 attempts: $*"
+                return 1
+              fi
+              echo "attempt $attempt failed — index may still be propagating, retrying in 15s"
+              sleep 15
+            done
+          }
+
+          echo "verifying with pip (venv)..."
+          python -m venv verify-pip-env
+          source verify-pip-env/bin/activate
+          install_with_retries pip install "cypqcready==$EXPECTED"
+          PIP_VERSION=$(cypqcready --version | awk '{print $2}')
+          cypqcready selftest > /dev/null
+          deactivate
+          rm -rf verify-pip-env
+          echo "pip verification passed (installed: $PIP_VERSION)"
+
+          echo "verifying with uv (second resolver)..."
+          install_with_retries uv tool install "cypqcready==$EXPECTED"
+          UV_VERSION=$(cypqcready --version | awk '{print $2}')
+          cypqcready selftest > /dev/null
+          uv tool uninstall cypqcready
+          echo "uv verification passed (installed: $UV_VERSION)"
+
+          if [ "$PIP_VERSION" != "$EXPECTED" ] || [ "$UV_VERSION" != "$EXPECTED" ]; then
+            echo "version mismatch — the upload or its metadata is broken"
+            echo "  expected: $EXPECTED"
+            echo "  pip:      $PIP_VERSION"
+            echo "  uv:       $UV_VERSION"
+            exit 1
+          fi
+          echo "all installed versions match: $EXPECTED"
+
+      - name: Summary
+        run: |
+          {
+            echo "Published cypqcready to TestPyPI (env \`testpypi\`) and PyPI"
+            echo "(env \`pypi\`) via OIDC trusted publishing — no API tokens."
+            echo "Artifacts: cypqcready-dist (sdist + wheel, audited)."
+            echo "Post-publish installation verified with pip and uv"
+            echo "(exact version pin, \`cypqcready --version\` + selftest)."
+          } >> "$GITHUB_STEP_SUMMARY"

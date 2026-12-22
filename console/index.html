@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CyPQCReady — Post-Quantum Readiness Console</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="favicon.svg">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">🛡️</span>
+      <div>
+        <h1>CyPQCReady</h1>
+        <p class="tagline">Enterprise readiness for the post-quantum era —
+          discover, classify, plan. <strong>100% client-side: pointed at a
+          GitHub repo, sources are fetched straight into this tab; your code
+          never touches a cypqcready server (there isn't one).</strong></p>
+      </div>
+    </div>
+    <nav class="tabbar" aria-label="sections">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="inventory">Inventory</button>
+      <button data-tab="findings">Findings</button>
+      <button data-tab="roadmap">Roadmap</button>
+      <button data-tab="outputs">Export CBOM</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="loader" class="card">
+      <div class="gh-loader">
+        <p><strong>Point at a GitHub repository to scan it — selectively</strong></p>
+        <div class="gh-row">
+          <input id="gh-input" type="text" autocomplete="off" spellcheck="false"
+            placeholder="owner/repo · or https://github.com/owner/repo/tree/branch[/subdir]">
+          <button class="btn primary" id="gh-btn">Plan scan</button>
+          <button class="btn" id="gh-cancel" style="display:none">Cancel</button>
+        </div>
+        <p class="gh-meta dim small">A <strong>GitHub token is required</strong>
+          (fine-grained, <em>public repositories (read-only)</em> — no other
+          scope; stays in memory, sent only to <code>api.github.com</code>).
+          Big repositories are <strong>not</strong> downloaded whole: the
+          code-search API pinpoints crypto-relevant files, they are ranked
+          (search hits → crypto-named paths → configs → fill) and only the
+          top slice is fetched — you confirm the plan before anything is
+          fetched.</p>
+        <div class="gh-row">
+          <label class="dim small">max files
+            <input id="gh-max" type="number" min="25" max="1000" value="300"
+              style="width:6em">
+          </label>
+          <input id="gh-token" type="password" autocomplete="off"
+            placeholder="GitHub token (required) — fine-grained, public-repos read-only">
+          <button class="btn" id="gh-token-check">Check quota</button>
+        </div>
+        <div id="gh-confirm" class="gh-confirm" style="display:none">
+          <span id="gh-plan-text"></span>
+          <button class="btn primary" id="gh-go">Fetch these files</button>
+          <button class="btn" id="gh-stop">Cancel</button>
+        </div>
+        <div class="gh-meta">
+          <span id="gh-status" class="gh-status small"></span>
+          <span id="gh-quota" class="gh-quota dim small"></span>
+        </div>
+        <p class="dim small">Create a fine-grained token with zero permissions
+          — it grants nothing, it only identifies you for the higher quota.
+          The token stays in this tab (memory only, never persisted) and is
+          sent only to <code>api.github.com</code>. Source files are
+          retrieved from <code>raw.githubusercontent.com</code> and scanned
+          locally in this tab; nothing is uploaded anywhere.
+        </p>
+      </div>
+      <div id="dropzone" class="dropzone">
+        <p><strong>…or drop files / JSON documents here</strong></p>
+        <p class="dim">Files are scanned with the built-in rule engine in your
+          browser. JSON documents (cypqcready inventory, semgrep
+          <code>--json</code>, SARIF 2.1.0, CycloneDX CBOM) are imported.
+          Have a source tree locally? Its GitHub URL works best above.</p>
+        <div class="file-buttons">
+          <label class="btn">Choose files<input type="file" id="file-input" multiple></label>
+          <button class="btn primary" id="demo-btn">▶ Load demo corpus</button>
+        </div>
+      </div>
+      <details class="paste">
+        <summary>…or paste JSON (semgrep / SARIF / CBOM / inventory)</summary>
+        <textarea id="paste-area" rows="6"
+          placeholder='{"results": [...]}  ·  {"runs": [...]}  ·  {"bomFormat": "CycloneDX", ...}  ·  {"tool": "cypqcready", ...}'></textarea>
+        <button class="btn" id="paste-btn">Import pasted JSON</button>
+      </details>
+    </section>
+
+    <div id="toast" class="toast" role="status"></div>
+
+    <!-- Overview -->
+    <section id="tab-overview" class="tab">
+      <div class="grid-2">
+        <div class="card score-card">
+          <div class="score-wrap">
+            <svg viewBox="0 0 120 120" class="score-ring" aria-hidden="true">
+              <circle cx="60" cy="60" r="52" class="ring-bg"></circle>
+              <circle cx="60" cy="60" r="52" class="ring-fg" id="score-arc"></circle>
+            </svg>
+            <div class="score-center">
+              <div id="ov-score" class="score-num">—</div>
+              <div id="ov-grade" class="score-grade">—</div>
+            </div>
+          </div>
+          <div id="ov-grade-label" class="grade-label">load data to begin</div>
+          <div id="ov-meta" class="dim small"></div>
+        </div>
+        <div class="card">
+          <h3>Findings by severity</h3>
+          <div id="ov-severity"></div>
+          <h3 style="margin-top:1rem">Assets by quantum classification</h3>
+          <div id="ov-classifications" class="chips"></div>
+        </div>
+      </div>
+      <div id="ov-banner" class="banner" style="display:none"></div>
+      <div class="card">
+        <h3>NIST IR 8547 transition timeline</h3>
+        <div id="ov-timeline" class="timeline"></div>
+        <p class="dim small">Timeline from NIST IR 8547 (final, October 2026), EO 14412
+          and OMB M-26-15. Quantum-vulnerable public-key cryptography: deprecated
+          after 2030, disallowed after 2035.</p>
+      </div>
+    </section>
+
+    <!-- Inventory -->
+    <section id="tab-inventory" class="tab" style="display:none">
+      <div class="card">
+        <div class="toolbar">
+          <h3>Crypto asset inventory <span id="inv-count" class="dim small"></span></h3>
+          <input id="inv-filter" type="search" placeholder="filter assets…">
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr>
+              <th>Asset</th><th>Classification</th><th>Max sev.</th><th>Occ.</th>
+              <th>Classical bits</th><th>NIST cat</th><th>OID</th>
+              <th>Files</th><th>IR 8547 status</th><th>Replacement</th>
+            </tr></thead>
+            <tbody id="inv-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Findings -->
+    <section id="tab-findings" class="tab" style="display:none">
+      <div class="card">
+        <div class="toolbar">
+          <h3>Findings <span id="fnd-count" class="dim small"></span></h3>
+          <select id="fnd-severity">
+            <option value="">all severities</option>
+            <option value="critical">critical</option>
+            <option value="high">high</option>
+            <option value="medium">medium</option>
+            <option value="low">low</option>
+            <option value="info">info</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr>
+              <th>Line</th><th>Severity</th><th>Rule</th><th>Finding</th>
+              <th>Location</th><th>Match</th><th>Algorithm</th>
+            </tr></thead>
+            <tbody id="fnd-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Roadmap -->
+    <section id="tab-roadmap" class="tab" style="display:none">
+      <div id="roadmap"></div>
+    </section>
+
+    <!-- Outputs -->
+    <section id="tab-outputs" class="tab" style="display:none">
+      <div class="card">
+        <h3>Export artifacts</h3>
+        <p class="dim">Generated locally from the loaded inventory. The CycloneDX
+          CBOM is schema-shaped per bom-1.7 / bom-1.6; SPDX 3.0.1 carries crypto
+          assets via the standard <code>extension_CdxPropertiesExtension</code>.</p>
+        <div id="outputs-buttons" class="outputs-buttons"></div>
+        <div class="toolbar" style="margin-top:1rem">
+          <button class="btn" id="validate-btn">Validate emitted CBOM</button>
+          <span id="validate-result" class="validate"></span>
+        </div>
+        <h3 style="margin-top:1.2rem" id="output-preview-label">preview</h3>
+        <pre id="output-preview" class="code-preview">load data first</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>CyPQCReady 0.1.0 — Apache-2.0 · standards: CycloneDX 1.7/1.6 CBOM ·
+      SPDX 3.0.1 · SARIF 2.1.0 · transition data: NIST IR 8547 (final, Oct 2026) ·
+      OIDs: NIST CSOR · vocabulary: SPDX Cryptographic Algorithms List</span>
+    <span class="dim">Not legal or compliance advice. Regex detection finds usage,
+      not runtime negotiation.</span>
+  </footer>
+
+  <script src="js/data.js"></script>
+  <script src="js/demo-data.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/github.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

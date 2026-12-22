@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest coverage playwright jsonschema
+          python -m playwright install chromium --with-deps
+      - name: Generated artifacts are in sync
+        run: python3 scripts/sync_data.py --check
+      - name: CLI selftest (registry/rules integrity)
+        run: |
+          pip install ./cli
+          cypqcready selftest
+          cypqcready --version
+      - name: Unit tests
+        run: PYTHONPATH=cli coverage run --source=cli/cypqcready -m pytest cli/tests -q
+      - name: Coverage
+        run: coverage report --fail-under=85
+      - name: Browser e2e + Python↔JS parity
+        run: PYTHONPATH=cli python3 -m pytest tests/e2e -q
+      - name: Semgrep rules fire on demo corpus
+        run: |
+          pip install semgrep
+          semgrep scan --config semgrep/cypqcready-code.yml \
+                       --config semgrep/cypqcready-configs.yml \
+                       examples/demo-app --json --output semgrep.json
+          cypqcready import-semgrep semgrep.json --format cbom -o cbom.json
+          cypqcready validate cbom.json
+      - name: CBOM validates against official CycloneDX schemas (1.7 + 1.6)
+        run: PYTHONPATH=cli python3 -m pytest cli/tests/test_emitters.py -k official -v
+
+  console-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Console loads only local resources; network is opt-in, in one module
+        run: |
+          # every script/link/resource reference in the console must be
+          # relative — the console still loads and scans local files with
+          # zero network. Outbound calls are allowed ONLY in js/github.js
+          # and only run when the user points at a GitHub repository.
+          ! grep -E '(src|href)="https?://' console/index.html
+          ! grep -rE "url\(\s*['\"]?https?://" console/css/ console/index.html
+          ! grep -rE "fetch\(|XMLHttpRequest|import\(" \
+              console/js/app.js console/js/core.js \
+              console/js/data.js console/js/demo-data.js
+          grep -q "api.github.com" console/js/github.js
+          test -f console/js/data.js
+          test -f console/js/demo-data.js
+          python3 scripts/sync_data.py --check

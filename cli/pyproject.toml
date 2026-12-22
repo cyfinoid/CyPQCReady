@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cypqcready"
+version = "0.1.0"
+description = "Post-quantum cryptography readiness scanner: crypto asset discovery, quantum-risk classification (NIST IR 8547), CycloneDX CBOM + SPDX 3.0.1 CBOM emission, SARIF, and migration roadmap. Stdlib-only, fully offline."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "CyPQCReady contributors" }]
+keywords = [
+  "post-quantum", "cryptography", "pqc", "cbom", "sbom", "cyclonedx",
+  "spdx", "sarif", "semgrep", "security", "nist", "ir8547", "ml-kem",
+  "ml-dsa", "migration",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Information Technology",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Security",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/cyfinoid/CyPQCReady"
+Repository = "https://github.com/cyfinoid/CyPQCReady"
+Issues = "https://github.com/cyfinoid/CyPQCReady/issues"
+Documentation = "https://github.com/cyfinoid/CyPQCReady/tree/main/docs"
+Changelog = "https://github.com/cyfinoid/CyPQCReady/blob/main/CHANGELOG.md"
+
+[project.scripts]
+cypqcready = "cypqcready.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+# Hard guarantee: ONLY the CLI package ships. The web console, semgrep
+# packs, examples, and top-level data/ stay repository-only.
+include = ["cypqcready*"]
+
+[tool.setuptools.package-data]
+cypqcready = ["data/*.json"]
