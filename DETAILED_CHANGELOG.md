@@ -9,6 +9,44 @@ below; drop sections that genuinely don't apply.
 
 ---
 
+## 2026-12-22 — console: DOM-node rendering for inventory/severity (CodeQL alerts + real XSS vector)
+
+**Summary:** Fixed the two code-scanning alerts "DOM text reinterpreted as
+HTML" (#3 `app.js` overview severity bars, #4 inventory table) by replacing
+innerHTML string-building with DOM-node construction (`createElement` +
+`textContent`, via a small `elt()` helper). The rewrite also removed two
+genuinely unescaped interpolations the string version had: `algorithm.classicalBits`
+and `algorithm.nistCategory` (alert #4's snippet) went into `innerHTML` raw,
+so an imported/pasted inventory JSON with markup in those fields could
+inject HTML into the page — a real vector, not just lint noise.
+
+**Scope discipline:** the demo-corpus CodeQL alerts (#1 weak algorithm
+AES-ECB, #2 RSA-1024 in `examples/demo-app/app/payments.py`) were NOT
+"fixed" — that corpus is deliberately vulnerable by design (scanner
+fixture; semgrep suppressed inline via `# nosemgrep`, gitleaks via
+`.gitleaksignore`). Correct handling is CodeQL dismissal (reason
+`used_in_tests`) or a default-setup path exclusion `examples/**` — no
+inline suppression mechanism exists for CodeQL on Python. Not done from
+here: needs repo admin (UI or `gh api` with a `security_events` token).
+
+**How:** `elt(tag, className, text)` helper (textContent-only, className
+set when provided); `renderOverview` severity block and `renderInventory`
+now build `div`s/`tr`/`td` and append; the no-matching-assets fallback row
+and all CSS classes (`sev-row`, `sev-label sev-*`, `sev-bar`, `sev-fill`
++ `style.width`, `sev-count`, `chip chip-*`, `mono dim`, `sev-badge
+sev-*`, `dim`, `colSpan=10`) are preserved so styling and e2e selectors
+are untouched. `sevBadge()`/`esc()` remain for the findings/roadmap/timeline
+sites (not flagged by CodeQL; same treatment available if future alerts
+appear there).
+
+**Verification:** full Playwright e2e suite 19/19 (includes `#inv-body tr`
+row-count and rendered-text assertions); console-smoke ci assertions all
+pass locally (offline-audit greps, `sync_data.py --check` — app.js is not
+part of the generated corpus, so no regeneration needed); unit suite
+untouched (no Python changes). `aidc-scan` clean (semgrep + gitleaks).
+
+---
+
 ## 2026-12-22 — ci: every push was red — `build` namespace-shadowing in TestDistribution
 
 **Summary:** While investigating the user-reported ci failure (run

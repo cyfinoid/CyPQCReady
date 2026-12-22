@@ -20,6 +20,17 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  // DOM builder: preferred over innerHTML string-building for anything
+  // that renders scan/import data — textContent nodes are inert by
+  // construction (and keep CodeQL's "DOM text reinterpreted as HTML"
+  // clean). className/text are set only when provided.
+  function elt(tag, className, text) {
+    var n = document.createElement(tag);
+    if (className) n.className = className;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
   function toast(msg, kind) {
     var el = $("#toast");
     el.textContent = msg;
@@ -356,13 +367,20 @@
     var sevRows = [["critical", sc.critical], ["high", sc.high],
       ["medium", sc.medium], ["low", sc.low], ["info", sc.info]];
     var maxSev = Math.max.apply(null, sevRows.map(function (x) { return x[1]; })) || 1;
-    $("#ov-severity").innerHTML = sevRows.map(function (row) {
+    var sevEl = $("#ov-severity");
+    sevEl.textContent = "";
+    sevRows.forEach(function (row) {
       var pct = Math.round(100 * row[1] / maxSev);
-      return '<div class="sev-row"><span class="sev-label sev-' + row[0] + '">' +
-        row[0] + '</span><div class="sev-bar"><div class="sev-fill sev-' + row[0] +
-        '" style="width:' + pct + '%"></div></div><span class="sev-count">' +
-        row[1] + "</span></div>";
-    }).join("");
+      var rowEl = elt("div", "sev-row");
+      rowEl.appendChild(elt("span", "sev-label sev-" + row[0], row[0]));
+      var bar = elt("div", "sev-bar");
+      var fill = elt("div", "sev-fill sev-" + row[0]);
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      rowEl.appendChild(bar);
+      rowEl.appendChild(elt("span", "sev-count", row[1]));
+      sevEl.appendChild(rowEl);
+    });
 
     var cc = r.classificationCounts;
     var chips = Object.keys(cc).map(function (k) {
@@ -408,25 +426,54 @@
         .indexOf(filter) !== -1;
     });
     $("#inv-count").textContent = rows.length + " / " + inv.assets.length + " assets";
-    $("#inv-body").innerHTML = rows.map(function (a) {
+    // DOM-built rows (not innerHTML strings): classicalBits / nistCategory
+    // arrive from imported JSON, so every cell must be a text node —
+    // fixes CodeQL "DOM text reinterpreted as HTML" and a real injection
+    // vector the string version had on those two unescaped fields.
+    var invBody = $("#inv-body");
+    invBody.textContent = "";
+    if (!rows.length) {
+      var empty = invBody.insertRow();
+      var emptyCell = empty.insertCell();
+      emptyCell.colSpan = 10;
+      emptyCell.className = "dim";
+      emptyCell.textContent = "no matching assets";
+      return;
+    }
+    rows.forEach(function (a) {
       var e = a.algorithm || {};
       var files = a.files.slice(0, 3).join(", ") +
         (a.files.length > 3 ? " +" + (a.files.length - 3) + " more" : "");
-      return "<tr><td><strong>" + esc(a.name) + "</strong><br>" +
-        '<span class="mono dim">' + esc(a.id) + "</span></td>" +
-        '<td><span class="chip' +
-        (safeToken(a.classification, KNOWN_CLASSIFICATIONS)
-          ? " chip-" + safeToken(a.classification, KNOWN_CLASSIFICATIONS)
-          : "") + '">' + esc(a.classification) + "</span></td>" +
-        "<td>" + sevBadge(a.severity) + "</td>" +
-        "<td>" + esc(String(a.occurrences)) + "</td>" +
-        "<td>" + (e.classicalBits != null ? e.classicalBits : "—") + "</td>" +
-        "<td>" + (e.nistCategory != null ? "cat " + e.nistCategory : "—") + "</td>" +
-        "<td>" + (e.oid ? '<span class="mono">' + esc(e.oid) + "</span>" : "—") + "</td>" +
-        "<td>" + esc(files || "—") + "</td>" +
-        "<td>" + esc(e.status || "—") + "</td>" +
-        "<td>" + esc(e.replacement || "—") + "</td></tr>";
-    }).join("") || '<tr><td colspan="10" class="dim">no matching assets</td></tr>';
+      var tr = invBody.insertRow();
+
+      var cName = tr.insertCell();
+      cName.appendChild(elt("strong", null, a.name));
+      cName.appendChild(document.createElement("br"));
+      cName.appendChild(elt("span", "mono dim", a.id));
+
+      var cls = safeToken(a.classification, KNOWN_CLASSIFICATIONS);
+      tr.insertCell().appendChild(
+        elt("span", "chip" + (cls ? " chip-" + cls : ""), a.classification));
+
+      var sev = KNOWN_SEVERITIES.indexOf(a.severity) !== -1 ? a.severity : "";
+      tr.insertCell().appendChild(sev
+        ? elt("span", "sev-badge sev-" + sev, sev)
+        : elt("span", "dim", "—"));
+
+      tr.insertCell().textContent = String(a.occurrences);
+      tr.insertCell().textContent =
+        e.classicalBits != null ? String(e.classicalBits) : "—";
+      tr.insertCell().textContent =
+        e.nistCategory != null ? "cat " + e.nistCategory : "—";
+
+      var cOid = tr.insertCell();
+      if (e.oid) cOid.appendChild(elt("span", "mono", e.oid));
+      else cOid.textContent = "—";
+
+      tr.insertCell().textContent = files || "—";
+      tr.insertCell().textContent = e.status || "—";
+      tr.insertCell().textContent = e.replacement || "—";
+    });
   }
 
   function renderFindings(inv) {

@@ -40,6 +40,15 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Fixed
 
+- **Injection vectors in the console inventory table** (`console/js/app.js`):
+  `algorithm.classicalBits` and `algorithm.nistCategory` were interpolated
+  into `innerHTML` **unescaped**, so a malicious imported/pasted inventory
+  JSON could inject markup into the page. The inventory table and overview
+  severity bars are now built with DOM nodes (`createElement`/`textContent`)
+  instead of innerHTML string concatenation — every rendered value is an
+  inert text node. Also clears both CodeQL "DOM text reinterpreted as
+  HTML" alerts. DOM structure/classes unchanged — 19/19 e2e tests pass.
+
 - **ci was red on every push** (`test` jobs erroring in `TestDistribution`
   setup — it had never been green): the distribution tests' build-
   availability guard used `find_spec("build")`, which false-positives on
