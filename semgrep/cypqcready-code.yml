@@ -2,7 +2,8 @@
 #
 # Every rule carries metadata.cypqcready with the fields the CLI importer
 # (`cypqcready import-semgrep`) maps into the inventory and CBOM:
-#   ruleId, severity, category, algorithm, phase, label, recommendation
+#   ruleId, severity, category, algorithm, phase, label, recommendation,
+#   role (implement)
 #
 # Run:
 #   semgrep scan --config semgrep/cypqcready-code.yml path/to/repo --json
@@ -34,6 +35,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-RSA-USE
+        role: implement
         severity: high
         category: shor
         algorithm: RSA-Generic
@@ -58,6 +60,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-RSA-USE
+        role: implement
         severity: critical
         category: shor
         algorithm: RSA-1024
@@ -87,6 +90,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-ECC-USE
+        role: implement
         severity: high
         category: shor
         algorithm: ECDH-Generic
@@ -110,6 +114,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-ECC-USE
+        role: implement
         severity: high
         category: shor
         algorithm: Ed25519
@@ -136,6 +141,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-MD5
+        role: implement
         severity: critical
         category: deprecated
         algorithm: MD5
@@ -162,6 +168,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-SHA1
+        role: implement
         severity: high
         category: deprecated
         algorithm: SHA-1
@@ -188,6 +195,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-DES
+        role: implement
         severity: critical
         category: deprecated
         algorithm: 3DES-TDEA
@@ -208,6 +216,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-RC4
+        role: implement
         severity: critical
         category: deprecated
         algorithm: RC4
@@ -232,6 +241,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-AES128
+        role: implement
         severity: medium
         category: grover
         algorithm: AES-128-GCM
@@ -254,6 +264,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-SHA1
+        role: implement
         severity: high
         category: deprecated
         algorithm: SHA-1
@@ -274,6 +285,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-MD5
+        role: implement
         severity: critical
         category: deprecated
         algorithm: MD5
@@ -297,6 +309,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-MLKEM
+        role: implement
         severity: info
         category: pq
         algorithm: ML-KEM-768
@@ -317,6 +330,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-MLDSA
+        role: implement
         severity: info
         category: pq
         algorithm: ML-DSA-65
@@ -337,6 +351,7 @@ rules:
       technology: [cryptography]
       cypqcready:
         ruleId: CQR-HYBRID-KEX
+        role: implement
         severity: info
         category: hybrid
         algorithm: X25519MLKEM768

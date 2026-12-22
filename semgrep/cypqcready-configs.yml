@@ -23,6 +23,7 @@ rules:
       technology: [nginx, tls]
       cypqcready:
         ruleId: CQR-NGX-PROTO
+        role: use
         severity: medium
         category: tls
         phase: 1
@@ -48,6 +49,7 @@ rules:
       technology: [openssl, nginx, tls]
       cypqcready:
         ruleId: CQR-CIPHER-STRING
+        role: use
         severity: critical
         category: tls
         phase: 1
@@ -66,6 +68,7 @@ rules:
       technology: [tls]
       cypqcready:
         ruleId: CQR-TLS-RSA-KEX
+        role: use
         severity: medium
         category: tls
         algorithm: RSA-Generic
@@ -90,6 +93,7 @@ rules:
       technology: [ssh]
       cypqcready:
         ruleId: CQR-SSH-KEX
+        role: use
         severity: critical
         category: tls
         algorithm: FFDH-1024
@@ -112,6 +116,7 @@ rules:
       technology: [ssh]
       cypqcready:
         ruleId: CQR-SSH-CIPHERS
+        role: use
         severity: critical
         category: deprecated
         algorithm: 3DES-TDEA
@@ -135,6 +140,7 @@ rules:
       technology: [ipsec]
       cypqcready:
         ruleId: CQR-IPSEC
+        role: use
         severity: critical
         category: tls
         algorithm: 3DES-TDEA
@@ -156,6 +162,7 @@ rules:
       technology: [openssl]
       cypqcready:
         ruleId: CQR-OPENSSL-SECLEVEL
+        role: use
         severity: critical
         category: tls
         phase: 1
@@ -180,6 +187,7 @@ rules:
       technology: [openssl, nginx]
       cypqcready:
         ruleId: CQR-OPENSSL-GROUPS
+        role: use
         severity: medium
         category: tls
         algorithm: ML-KEM-768

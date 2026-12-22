@@ -1,0 +1,17 @@
+{
+  "supplier": {
+    "name": "Example Corporation",
+    "url": "https://example.com"
+  },
+  "author": {
+    "name": "Security Engineering",
+    "email": "security@example.com"
+  },
+  "namespace": "ExampleCorp",
+  "license": "Apache-2.0",
+  "componentVersion": "1.0.0",
+  "bom": {
+    "level": "complete",
+    "class": "source"
+  }
+}

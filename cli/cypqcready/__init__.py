@@ -12,7 +12,7 @@ import re as _re
 PKG_DATA = _pl.Path(__file__).resolve().parent / "data"
 
 TOOL_NAME = "cypqcready"
-INVENTORY_SCHEMA = "cypqcready.inventory/1"
+INVENTORY_SCHEMA = "cypqcready.inventory/2"
 
 
 def _resolve_version() -> str:

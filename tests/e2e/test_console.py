@@ -219,7 +219,7 @@ class TestConsoleImport:
         marker = "<img src=x onerror=window.__pwned=1>"
         hostile = {
             "tool": "x", "toolVersion": "0",
-            "schema": "cypqcready.inventory/1",
+            "schema": "cypqcready.inventory/2",
             "generated": "2026-12-21T00:00:00Z",
             "meta": {"target": marker, "filesScanned": 0, "filesSkipped": 0,
                      "binaryFiles": 0, "bytes": 0, "skippedExts": {},
@@ -320,6 +320,72 @@ class TestDeepParity:
         assert py["spdx"] == js["spdx"], "SPDX differs"
         assert py["sarif"] == js["sarif"], "SARIF differs"
         assert py["report"] == js["report"], "report differs"
+
+    def test_org_metadata_parity(self, page, cli_inventory, tmp_path):
+        """CERT-In org metadata (cypqcready.json equivalent) must flow
+        through both engines byte-identically."""
+        org = {
+            "supplier": {"name": "Acme Corp", "url": "https://acme.example"},
+            "author": {"name": "Security Team"},
+            "namespace": "AcmeCorp",
+            "license": "Apache-2.0",
+            "componentVersion": "3.2.1",
+        }
+        bom = {"level": "complete", "class": "source"}
+        page.goto(_uri("index.html"))
+        js_state = page.evaluate("""([org, bom]) => {
+          const engine = window.CQR.boot().engine;
+          const scan = engine.scanFiles(window.CQR_DEMO.files);
+          scan.stats.target = "parity-corpus";
+          const inv = engine.buildInventory(scan.findings, scan.stats,
+            "2026-12-21T00:00:00Z", org, bom);
+          return {
+            cdx17: window.CQR.emitCdx(inv, "1.7"),
+            spdx: window.CQR.emitSpdx(inv),
+            report: window.CQR.emitReport(inv),
+          };
+        }""", [org, bom])
+
+        sys.path.insert(0, str(REPO / "cli"))
+        from cypqcready import emit_cdx, emit_report, emit_spdx
+        from cypqcready.engine import Engine
+        from cypqcready import load_registry, load_rules
+
+        engine = Engine(load_registry(), load_rules())
+        demo = json.loads((REPO / "console" / "js" / "demo-data.js")
+                          .read_text(encoding="utf-8")
+                          .split("window.CQR_DEMO = ", 1)[1]
+                          .rstrip(";\n"))["files"]
+        corpus = tmp_path / "corpus"
+        for f in demo:
+            target = corpus / f["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f["text"], encoding="utf-8")
+        findings, stats = engine.scan_root(str(corpus))
+        stats["target"] = "parity-corpus"
+        inv = engine.build_inventory(findings, stats, FIXED_NOW,
+                                     org=org, bom=bom)
+        py = {
+            "cdx17": emit_cdx.emit(inv, "1.7"),
+            "spdx": emit_spdx.emit(inv),
+            "report": emit_report.emit(inv),
+        }
+        js = {}
+        for key, value in js_state.items():
+            if key != "report" and isinstance(value, str):
+                js[key] = json.loads(value)
+            else:
+                js[key] = value
+        assert py["cdx17"] == js["cdx17"], "CycloneDX 1.7 differs (org)"
+        assert py["spdx"] == js["spdx"], "SPDX differs (org)"
+        assert py["report"] == js["report"], "report differs (org)"
+        # The org metadata must actually surface in the outputs.
+        assert any(p["name"] == "cypqcready:certin:uniqueIdentifier"
+                   for p in py["cdx17"]["components"][0]["properties"])
+        assert py["cdx17"]["metadata"]["supplier"] == {"name": "Acme Corp"}
+        assert py["cdx17"]["metadata"]["lifecycles"] == [{"phase": "pre-build"}]
+        assert py["cdx17"]["metadata"]["component"]["purl"] == \
+            "pkg:supplier/AcmeCorp/parity-corpus@3.2.1"
 
 
 class TestGithubLoader:

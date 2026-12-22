@@ -99,6 +99,85 @@ code).
 
 ---
 
+## 2026-12-22 — CERT-In v2.0 CBOM conformance: Phase 0 + Phase 1
+
+**Summary:** Implemented Phase 0 and Phase 1 of
+`docs/cert-in-compliance-plan.md`: CERT-In Table 5 §4.2 SBOM data fields
+and Table 9 crypto-asset elements on every emitted asset, §3.3.2.2
+unique identifiers, §3.1/§3.2 SBOM level/classification, 8.4.2.4
+implement-vs-use roles, a `validate --profile cert-in` CI gate, a report
+conformance section, the `certin-map.json` clause map, and full
+JS↔Python byte parity for all of it. Three prior open decisions locked
+in: org metadata via flags + `cypqcready.json` (JSON, not TOML — stdlib
+3.10), signing (Phase 2) as digest+optional-openssl, CVEs (Phase 2) as
+curated static offline-first, AIBOM documented out of scope.
+
+**Why:** CERT-In's guidelines make BOM deliverables a de-facto
+procurement requirement for Indian government/public-sector/essential-
+services organizations. The Table 5/9 minimum-element sets, the PURL
+unique-identifier syntax, and the implement/use distinction are the
+auditable core a CBOM tool can genuinely satisfy; shipping them turns
+"emits a valid CBOM" into "emits a CERT-In-conformant CBOM" with a
+machine-checkable gate.
+
+**How (key edits):**
+- `data/certin-map.json` (new): Table 5 field list, Table 9 per-asset
+  elements with `required` flags and `propertyName` overrides, QBOM
+  elements, clause index; synced by `scripts/sync_data.py` to the CLI
+  package copy and console bundle.
+- `data/registry.json`: `mode` per algorithm (nullable); `data/rules.json`:
+  `role` per rule (10 use / 21 implement). `selftest` now enforces both.
+- `cli/cypqcready/asn1min.py` (new): minimal DER/PEM reader (stdlib-only)
+  for X.509 subject/issuer/validity/signature-alg/public-key, RSA/EC key
+  sizes, encrypted-key detection, line-scoped block lookup. Fails closed.
+- `cli/cypqcready/certin.py` (new): EOL dates from IR 8547 statuses
+  (2035-12-31 / 2030-12-31 / immediate / overdue), criticality bands,
+  crypto-functions per primitive, CERT-In Table 3 PURLs
+  (whitespace-stripped CamelCase per the guideline's own example,
+  encodeURIComponent-compatible for JS parity), Table 5 property set
+  with explicit `unknown` markers.
+- `cli/cypqcready/config.py` (new): `cypqcready.json` load/validate +
+  flag overrides; `ConfigError` → exit 1.
+- `engine.py`: findings gain `role`/`cipherSuite`/`tlsVersions`/`cert`/
+  `key`; assets aggregate roles, parsed material, certExts, and protocol
+  versions/suites (suites always routed to the `@tls-config` protocol
+  asset); `build_inventory(..., org=…, bom=…)`; inventory schema /2.
+- Emitters: CycloneDX gains certin properties + native Table 9 fields +
+  `metadata.supplier`/`lifecycles` + target supplier/version/license/PURL;
+  SPDX gains the same properties, `software_packageUrl`/`supplier`/
+  `packageVersion`, and `sbomType` from `--bom-class`; report gains the
+  CERT-In conformance section.
+- `validate.py`: `certin_profile()` wired to `validate <cbom> --profile
+  cert-in` (exit 1 on missing fields; unique identifier must be real).
+- `console/js/core.js`: full mirror — CERT-In tables/helpers, asn1min JS,
+  engine aggregation, both emitters, report section; org-metadata parity
+  test added to `TestDeepParity`.
+- Semgrep packs: explicit `role:` metadata on all 22 rules; importer maps
+  `role` with an `implement` default and sanitization.
+- Tests: `cli/tests/test_certin.py` (43 cases incl. DER failure modes);
+  real RSA-2048 fixture cert replaces the fake `demo.crt` (golden counts
+  unchanged); Playwright installed in a scratch venv to run the e2e suite.
+
+**Commands:** see `logs/2026-12-22-cert-in-phase0-phase1.md`.
+
+**Verification:** 216 unit + e2e tests pass (incl. both parity tests
+and official CycloneDX 1.7/1.6 schema validation with the new native
+fields); golden demo numbers unchanged (89 findings); coverage 89%
+(gate 85%); `selftest: OK`; `aidc-scan` clean (semgrep + gitleaks);
+demo CBOM with org metadata passes `--profile cert-in` clean, without
+org metadata it reports exactly the missing supplier/unique-identifier
+fields, and non-CBOM documents exit 1 with the explicit wrong-format
+message. Fresh-eyes review (subagent) found 4 majors + 5 minors — all
+fixed, see the session log for the itemized outcome.
+
+**Notes:** Phase 2 (VEX emitter, `vulndb.json`, QBOM profile, `review`
+drift command, signing) and Phase 3 (CSAF, HBOM linkage docs) remain per
+the plan. Known limitation documented in cbom-guide/plan: SPDX has no
+normative crypto profile, so CERT-In fields ride the extension mechanism.
+
+---
+
+
 ## 2026-12-22 — docs: CERT-In SBOM/QBOM/CBOM/AIBOM/HBOM v2.0 compliance plan
 
 **Summary:** Added `docs/cert-in-compliance-plan.md`, a clause-by-clause

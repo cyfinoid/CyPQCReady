@@ -71,9 +71,16 @@ cypqcready scan examples/demo-app                 # human-readable table
 cypqcready scan . --format cbom -o cbom.json      # CycloneDX 1.7 CBOM
 cypqcready scan . --format spdx --format report --out artifacts/
 cypqcready scan . --fail-on high                  # CI gate, exit 2 on breach
+cypqcready scan . --supplier "Acme Corp" --namespace AcmeCorp \
+                 --bom-level complete --bom-class source --format cbom
 cypqcready validate cbom.json                     # structural validation
+cypqcready validate cbom.json --profile cert-in   # + CERT-In v2.0 minimum elements
 cypqcready selftest                               # verify data integrity
 ```
+
+CERT-In organization metadata (supplier, author, unique-identifier
+namespace) can also live in a `cypqcready.json` next to the scanned target
+— see [examples/cypqcready.example.json](examples/cypqcready.example.json).
 
 ### Semgrep (high-precision mode)
 
@@ -116,6 +123,17 @@ material), classical security bits, NIST PQC security category, OID, the IR
   the standard `extension_CdxPropertiesExtension` mechanism with a documented
   `cypqcready:` field set aligned to CycloneDX cryptoProperties
   ([docs/spdx3-guide.md](docs/spdx3-guide.md)).
+- **CERT-In SBOM/QBOM & CBOM/AIBOM/HBOM v2.0 (09.07.2025)** — Table 5 §4.2
+  data fields, Table 9 crypto-asset elements (parsed certificate
+  subject/issuer/validity, key sizes, protocol versions/cipher suites,
+  algorithm mode/crypto-functions), Table 3 unique identifiers
+  (`pkg:supplier/...`), implement-vs-use roles (8.4.2.4), SBOM
+  level/classification (§3.1/§3.2), and a CI gate:
+  `cypqcready validate <cbom> --profile cert-in`. Organization metadata
+  comes from `cypqcready.json`
+  ([example](examples/cypqcready.example.json)) or CLI flags
+  (`--supplier/--author/--namespace/--bom-level/--bom-class`). Clause map
+  and scope: [docs/cert-in-compliance-plan.md](docs/cert-in-compliance-plan.md).
 - **NIST IR 8547 (final, October 2026)** — transition statuses and security
   categories (Tables 1–8); **NIST CSOR** — algorithm OIDs (ML-KEM
   `2.16.840.1.101.3.4.4.x`, ML-DSA `…4.3.17–19`, SLH-DSA `…4.3.20–31`, AES/SHA

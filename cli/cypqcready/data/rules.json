@@ -10,8 +10,63 @@
       "severity is the quantum-migration urgency, not classical exploitability."
     ],
     "fileKinds": {
-      "code": ["py", "pyw", "js", "mjs", "cjs", "jsx", "ts", "tsx", "java", "go", "rs", "c", "cc", "cpp", "cxx", "h", "hpp", "hh", "cs", "rb", "php", "swift", "kt", "scala", "pl", "lua", "sh", "bash", "ps1"],
-      "config": ["conf", "cnf", "cfg", "ini", "toml", "yaml", "yml", "json", "xml", "properties", "env", "service", "pem", "crt", "cer", "key", "pub", "cert", "csr", "tf", "gradle", "plist", "mobileconfig", "httpd"]
+      "code": [
+        "py",
+        "pyw",
+        "js",
+        "mjs",
+        "cjs",
+        "jsx",
+        "ts",
+        "tsx",
+        "java",
+        "go",
+        "rs",
+        "c",
+        "cc",
+        "cpp",
+        "cxx",
+        "h",
+        "hpp",
+        "hh",
+        "cs",
+        "rb",
+        "php",
+        "swift",
+        "kt",
+        "scala",
+        "pl",
+        "lua",
+        "sh",
+        "bash",
+        "ps1"
+      ],
+      "config": [
+        "conf",
+        "cnf",
+        "cfg",
+        "ini",
+        "toml",
+        "yaml",
+        "yml",
+        "json",
+        "xml",
+        "properties",
+        "env",
+        "service",
+        "pem",
+        "crt",
+        "cer",
+        "key",
+        "pub",
+        "cert",
+        "csr",
+        "tf",
+        "gradle",
+        "plist",
+        "mobileconfig",
+        "httpd"
+      ]
     },
     "fileNames": {
       "sshd_config": "config",
@@ -20,14 +75,50 @@
       "known_hosts": "config",
       "krb5.conf": "config"
     },
-    "defaultExcludes": ["node_modules/", "__pycache__/", ".git/", ".venv/", "venv/", "dist/", "build/", "target/", ".min.js"],
-    "severityWeights": {"critical": 25, "high": 10, "medium": 4, "low": 1, "info": 0},
+    "defaultExcludes": [
+      "node_modules/",
+      "__pycache__/",
+      ".git/",
+      ".venv/",
+      "venv/",
+      "dist/",
+      "build/",
+      "target/",
+      ".min.js"
+    ],
+    "severityWeights": {
+      "critical": 25,
+      "high": 10,
+      "medium": 4,
+      "low": 1,
+      "info": 0
+    },
     "grades": [
-      {"min": 90, "grade": "A", "label": "quantum-ready baseline"},
-      {"min": 75, "grade": "B", "label": "low residual risk"},
-      {"min": 60, "grade": "C", "label": "migration required"},
-      {"min": 40, "grade": "D", "label": "significant exposure"},
-      {"min": 0, "grade": "F", "label": "critical exposure"}
+      {
+        "min": 90,
+        "grade": "A",
+        "label": "quantum-ready baseline"
+      },
+      {
+        "min": 75,
+        "grade": "B",
+        "label": "low residual risk"
+      },
+      {
+        "min": 60,
+        "grade": "C",
+        "label": "migration required"
+      },
+      {
+        "min": 40,
+        "grade": "D",
+        "label": "significant exposure"
+      },
+      {
+        "min": 0,
+        "grade": "F",
+        "label": "critical exposure"
+      }
     ]
   },
   "rules": [
@@ -39,34 +130,109 @@
       "target": "any",
       "context": "signature-or-encryption",
       "algorithm": "RSA-Generic",
-      "bitsVariants": {"512": "RSA-512", "768": "RSA-768", "1024": "RSA-1024", "1536": "RSA-1536", "2048": "RSA-2048", "3072": "RSA-3072", "4096": "RSA-4096"},
-      "extract": {"re": "(^|\\D)(512|768|1024|1536|2048|3072|4096)(\\D|$)", "group": 2},
-      "escalate": {"lt": 2048, "severity": "critical"},
+      "bitsVariants": {
+        "512": "RSA-512",
+        "768": "RSA-768",
+        "1024": "RSA-1024",
+        "1536": "RSA-1536",
+        "2048": "RSA-2048",
+        "3072": "RSA-3072",
+        "4096": "RSA-4096"
+      },
+      "extract": {
+        "re": "(^|\\D)(512|768|1024|1536|2048|3072|4096)(\\D|$)",
+        "group": 2
+      },
+      "escalate": {
+        "lt": 2048,
+        "severity": "critical"
+      },
       "patterns": [
-        {"re": "rsa\\.generate_private_key", "ci": true},
-        {"re": "RSA\\.generate\\s*\\(", "ci": true},
-        {"re": "rsa\\.newkeys", "ci": true},
-        {"re": "rsa\\.GenerateKey", "ci": true},
-        {"re": "GenerateRSAKey", "ci": true},
-        {"re": "RSA_generate_key_ex", "ci": true},
-        {"re": "\\bgenrsa\\b", "ci": true},
-        {"re": "crypto\\/rsa", "ci": true},
-        {"re": "from Crypto\\.PublicKey import RSA", "ci": true},
-        {"re": "from Cryptodome\\.PublicKey import RSA", "ci": true},
-        {"re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']RSA", "ci": true},
-        {"re": "RSACryptoServiceProvider|RSACng", "ci": true},
-        {"re": "NodeRSA|node-rsa|forge\\.pki\\.rsa", "ci": true},
-        {"re": "RSA-OAEP|RSASSA-PKCS1|RSA-PSS", "ci": true},
-        {"re": "generateKey\\(\\s*[\"']rsa", "ci": true},
-        {"re": "openssl_pkey_new|openssl_sign", "ci": true},
-        {"re": "OpenSSL::PKey::RSA", "ci": true},
-        {"re": "\\bssh-rsa\\b", "ci": true},
-        {"re": "[._-]rsa[._-]", "ci": true},
-        {"re": "PKCS1_OAEP|PKCS1_v1_5", "ci": true}
+        {
+          "re": "rsa\\.generate_private_key",
+          "ci": true
+        },
+        {
+          "re": "RSA\\.generate\\s*\\(",
+          "ci": true
+        },
+        {
+          "re": "rsa\\.newkeys",
+          "ci": true
+        },
+        {
+          "re": "rsa\\.GenerateKey",
+          "ci": true
+        },
+        {
+          "re": "GenerateRSAKey",
+          "ci": true
+        },
+        {
+          "re": "RSA_generate_key_ex",
+          "ci": true
+        },
+        {
+          "re": "\\bgenrsa\\b",
+          "ci": true
+        },
+        {
+          "re": "crypto\\/rsa",
+          "ci": true
+        },
+        {
+          "re": "from Crypto\\.PublicKey import RSA",
+          "ci": true
+        },
+        {
+          "re": "from Cryptodome\\.PublicKey import RSA",
+          "ci": true
+        },
+        {
+          "re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']RSA",
+          "ci": true
+        },
+        {
+          "re": "RSACryptoServiceProvider|RSACng",
+          "ci": true
+        },
+        {
+          "re": "NodeRSA|node-rsa|forge\\.pki\\.rsa",
+          "ci": true
+        },
+        {
+          "re": "RSA-OAEP|RSASSA-PKCS1|RSA-PSS",
+          "ci": true
+        },
+        {
+          "re": "generateKey\\(\\s*[\"']rsa",
+          "ci": true
+        },
+        {
+          "re": "openssl_pkey_new|openssl_sign",
+          "ci": true
+        },
+        {
+          "re": "OpenSSL::PKey::RSA",
+          "ci": true
+        },
+        {
+          "re": "\\bssh-rsa\\b",
+          "ci": true
+        },
+        {
+          "re": "[._-]rsa[._-]",
+          "ci": true
+        },
+        {
+          "re": "PKCS1_OAEP|PKCS1_v1_5",
+          "ci": true
+        }
       ],
       "recommendation": "Plan migration to ML-DSA-65 (signatures) and ML-KEM-768 (key establishment / encryption via KEM-DEM). During transition prefer hybrid (X25519MLKEM768 for TLS). RSA >=2048 is deprecated after 2030 and disallowed after 2035 (NIST IR 8547 Tables 2/4); RSA <2048 is already disallowed.",
       "phase": 3,
-      "ref": "NIST IR 8547 Tables 2 and 4"
+      "ref": "NIST IR 8547 Tables 2 and 4",
+      "role": "implement"
     },
     {
       "id": "CQR-ECC-USE",
@@ -77,30 +243,91 @@
       "context": "signature-or-kex",
       "algorithm": "ECC",
       "patterns": [
-        {"re": "\\becdsa\\b", "ci": true},
-        {"re": "\\becdh\\b", "ci": true},
-        {"re": "EC_KEY_(new|generate)|EC_GROUP_new", "ci": true},
-        {"re": "ec\\.generate_private_key|EllipticCurve(PrivateKey|PublicNumbers)?", "ci": true},
-        {"re": "from cryptography\\.hazmat\\.primitives\\.asymmetric import ec\\b", "ci": true},
-        {"re": "secp(192|224|256|384|521)[rk]1|prime(192v1|256v1)", "ci": true},
-        {"re": "brainpoolP(256|384|512)[rR]1", "ci": true},
-        {"re": "\\bP-(192|224|256|384|521)\\b", "ci": false},
-        {"re": "nistp(256|384|521)", "ci": true},
-        {"re": "crypto\\/ecdsa|crypto\\/ecdh|crypto\\/elliptic|crypto\\/ecdh", "ci": true},
-        {"re": "ecdsa\\.GenerateKey|ecdh\\.GenerateKey|elliptic\\.(P224|P256|P384|P521)", "ci": true},
-        {"re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']EC", "ci": true},
-        {"re": "ECPrivateKey|ECPublicKey|NamedCurve", "ci": true},
-        {"re": "X25519|X448|Curve25519|Curve448", "ci": true},
-        {"re": "\\bECDHE\\b", "ci": true},
-        {"re": "Ed25519|Ed448|\\bEdDSA\\b", "ci": true},
-        {"re": "\\becparam\\b", "ci": true},
-        {"re": "ECDH_compute_key|EVP_PKEY_EC\\b", "ci": true},
-        {"re": "[\"']EC(DSA|DH)[\"']", "ci": false},
-        {"re": "OpenSSL::PKey::EC", "ci": true}
+        {
+          "re": "\\becdsa\\b",
+          "ci": true
+        },
+        {
+          "re": "\\becdh\\b",
+          "ci": true
+        },
+        {
+          "re": "EC_KEY_(new|generate)|EC_GROUP_new",
+          "ci": true
+        },
+        {
+          "re": "ec\\.generate_private_key|EllipticCurve(PrivateKey|PublicNumbers)?",
+          "ci": true
+        },
+        {
+          "re": "from cryptography\\.hazmat\\.primitives\\.asymmetric import ec\\b",
+          "ci": true
+        },
+        {
+          "re": "secp(192|224|256|384|521)[rk]1|prime(192v1|256v1)",
+          "ci": true
+        },
+        {
+          "re": "brainpoolP(256|384|512)[rR]1",
+          "ci": true
+        },
+        {
+          "re": "\\bP-(192|224|256|384|521)\\b",
+          "ci": false
+        },
+        {
+          "re": "nistp(256|384|521)",
+          "ci": true
+        },
+        {
+          "re": "crypto\\/ecdsa|crypto\\/ecdh|crypto\\/elliptic|crypto\\/ecdh",
+          "ci": true
+        },
+        {
+          "re": "ecdsa\\.GenerateKey|ecdh\\.GenerateKey|elliptic\\.(P224|P256|P384|P521)",
+          "ci": true
+        },
+        {
+          "re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']EC",
+          "ci": true
+        },
+        {
+          "re": "ECPrivateKey|ECPublicKey|NamedCurve",
+          "ci": true
+        },
+        {
+          "re": "X25519|X448|Curve25519|Curve448",
+          "ci": true
+        },
+        {
+          "re": "\\bECDHE\\b",
+          "ci": true
+        },
+        {
+          "re": "Ed25519|Ed448|\\bEdDSA\\b",
+          "ci": true
+        },
+        {
+          "re": "\\becparam\\b",
+          "ci": true
+        },
+        {
+          "re": "ECDH_compute_key|EVP_PKEY_EC\\b",
+          "ci": true
+        },
+        {
+          "re": "[\"']EC(DSA|DH)[\"']",
+          "ci": false
+        },
+        {
+          "re": "OpenSSL::PKey::EC",
+          "ci": true
+        }
       ],
       "recommendation": "Shor's algorithm breaks all elliptic-curve cryptography at scale. Key establishment: migrate to ML-KEM-768 (hybrid X25519MLKEM768 during transition). Signatures: migrate to ML-DSA-65 (ML-DSA-87 or SLH-DSA for high assurance / long-lived assets). ECDSA/ECDH/EdDSA are deprecated after 2030, disallowed after 2035 (NIST IR 8547 Tables 2/4).",
       "phase": 3,
-      "ref": "NIST IR 8547 Tables 2 and 4"
+      "ref": "NIST IR 8547 Tables 2 and 4",
+      "role": "implement"
     },
     {
       "id": "CQR-DH-USE",
@@ -110,25 +337,70 @@
       "target": "any",
       "context": "key-establishment",
       "algorithm": "FFDH-Generic",
-      "bitsVariants": {"1024": "FFDH-1024", "2048": "FFDH-2048", "3072": "FFDH-3072", "4096": "FFDH-4096"},
-      "extract": {"re": "(^|\\D)(1024|1536|2048|3072|4096)(\\D|$)", "group": 2},
-      "escalate": {"lt": 2048, "severity": "critical"},
+      "bitsVariants": {
+        "1024": "FFDH-1024",
+        "2048": "FFDH-2048",
+        "3072": "FFDH-3072",
+        "4096": "FFDH-4096"
+      },
+      "extract": {
+        "re": "(^|\\D)(1024|1536|2048|3072|4096)(\\D|$)",
+        "group": 2
+      },
+      "escalate": {
+        "lt": 2048,
+        "severity": "critical"
+      },
       "patterns": [
-        {"re": "diffie[-_ ]?hellman", "ci": true},
-        {"re": "\\bdhparam\\b", "ci": true},
-        {"re": "DH_generate_(parameters|key)", "ci": true},
-        {"re": "ffdhe(2048|3072|4096|6144|8192)", "ci": true},
-        {"re": "modp(1536|2048|3072|4096|6144|8192)", "ci": true},
-        {"re": "diffie-hellman-group", "ci": true},
-        {"re": "crypto\\/dh\\b", "ci": true},
-        {"re": "EVP_PKEY_DH\\b", "ci": true},
-        {"re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']DH", "ci": true},
-        {"re": "OpenSSL::PKey::DH", "ci": true},
-        {"re": "[\"']dh[\"']", "ci": false}
+        {
+          "re": "diffie[-_ ]?hellman",
+          "ci": true
+        },
+        {
+          "re": "\\bdhparam\\b",
+          "ci": true
+        },
+        {
+          "re": "DH_generate_(parameters|key)",
+          "ci": true
+        },
+        {
+          "re": "ffdhe(2048|3072|4096|6144|8192)",
+          "ci": true
+        },
+        {
+          "re": "modp(1536|2048|3072|4096|6144|8192)",
+          "ci": true
+        },
+        {
+          "re": "diffie-hellman-group",
+          "ci": true
+        },
+        {
+          "re": "crypto\\/dh\\b",
+          "ci": true
+        },
+        {
+          "re": "EVP_PKEY_DH\\b",
+          "ci": true
+        },
+        {
+          "re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']DH",
+          "ci": true
+        },
+        {
+          "re": "OpenSSL::PKey::DH",
+          "ci": true
+        },
+        {
+          "re": "[\"']dh[\"']",
+          "ci": false
+        }
       ],
       "recommendation": "Replace DH key establishment with ML-KEM-768; during transition use hybrid groups (X25519MLKEM768 in TLS, mlkem768x25519 in SSH where supported). FFDH is deprecated after 2030, disallowed after 2035 (NIST IR 8547 Table 4). DH groups <2048 bits are already disallowed.",
       "phase": 2,
-      "ref": "NIST IR 8547 Table 4"
+      "ref": "NIST IR 8547 Table 4",
+      "role": "implement"
     },
     {
       "id": "CQR-DSA-USE",
@@ -138,21 +410,53 @@
       "target": "any",
       "context": "signature",
       "algorithm": "DSA-Generic",
-      "bitsVariants": {"1024": "DSA-1024", "2048": "DSA-2048", "3072": "DSA-3072"},
-      "extract": {"re": "(^|\\D)(1024|2048|3072)(\\D|$)", "group": 2},
+      "bitsVariants": {
+        "1024": "DSA-1024",
+        "2048": "DSA-2048",
+        "3072": "DSA-3072"
+      },
+      "extract": {
+        "re": "(^|\\D)(1024|2048|3072)(\\D|$)",
+        "group": 2
+      },
       "patterns": [
-        {"re": "\\bdsa\\b", "ci": true},
-        {"re": "DSA_generate|DSA_new", "ci": true},
-        {"re": "from Crypto\\.PublicKey import DSA", "ci": true},
-        {"re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']DSA", "ci": true},
-        {"re": "\\bssh-dss\\b", "ci": true},
-        {"re": "OpenSSL::PKey::DSA", "ci": true},
-        {"re": "DSAPrivateKey|DSAPublicKey|DSAParams", "ci": true},
-        {"re": "crypto\\/dsa", "ci": true}
+        {
+          "re": "\\bdsa\\b",
+          "ci": true
+        },
+        {
+          "re": "DSA_generate|DSA_new",
+          "ci": true
+        },
+        {
+          "re": "from Crypto\\.PublicKey import DSA",
+          "ci": true
+        },
+        {
+          "re": "KeyPairGenerator\\.getInstance\\(\\s*[\"']DSA",
+          "ci": true
+        },
+        {
+          "re": "\\bssh-dss\\b",
+          "ci": true
+        },
+        {
+          "re": "OpenSSL::PKey::DSA",
+          "ci": true
+        },
+        {
+          "re": "DSAPrivateKey|DSAPublicKey|DSAParams",
+          "ci": true
+        },
+        {
+          "re": "crypto\\/dsa",
+          "ci": true
+        }
       ],
       "recommendation": "Replace DSA signatures with ML-DSA-65. DSA is deprecated after 2030 and disallowed after 2035 (NIST IR 8547 Table 2); DSA-1024 is already disallowed.",
       "phase": 3,
-      "ref": "NIST IR 8547 Table 2"
+      "ref": "NIST IR 8547 Table 2",
+      "role": "implement"
     },
     {
       "id": "CQR-MD5",
@@ -162,10 +466,16 @@
       "target": "any",
       "context": "any",
       "algorithm": "MD5",
-      "patterns": [{"re": "md5\\b", "ci": true}],
+      "patterns": [
+        {
+          "re": "md5\\b",
+          "ci": true
+        }
+      ],
       "recommendation": "Remove MD5 entirely: collision-broken, prohibited in signatures. Replace with SHA-384 (or SHA-256 for non-adversarial checksums). No quantum angle: it is already classically broken.",
       "phase": 1,
-      "ref": "FIPS 180-4; NIST SP 800-131A"
+      "ref": "FIPS 180-4; NIST SP 800-131A",
+      "role": "implement"
     },
     {
       "id": "CQR-SHA1",
@@ -176,14 +486,27 @@
       "context": "any",
       "algorithm": "SHA-1",
       "patterns": [
-        {"re": "sha-?1(_|\\b)", "ci": true},
-        {"re": "sha1sum", "ci": true},
-        {"re": "EVP_sha1\\b", "ci": true},
-        {"re": "Digest::SHA1", "ci": true}
+        {
+          "re": "sha-?1(_|\\b)",
+          "ci": true
+        },
+        {
+          "re": "sha1sum",
+          "ci": true
+        },
+        {
+          "re": "EVP_sha1\\b",
+          "ci": true
+        },
+        {
+          "re": "Digest::SHA1",
+          "ci": true
+        }
       ],
       "recommendation": "IR 8547 Table 8 note: SHA-1 is deprecated for remaining applications and will be disallowed in FIPS-validated modules after 2030. Replace with SHA-384 (or SHA-256); for signatures use ML-DSA which specifies an approved hash.",
       "phase": 1,
-      "ref": "NIST IR 8547 Table 8 note 4"
+      "ref": "NIST IR 8547 Table 8 note 4",
+      "role": "implement"
     },
     {
       "id": "CQR-DES",
@@ -194,16 +517,35 @@
       "context": "any",
       "algorithm": "3DES-TDEA",
       "patterns": [
-        {"re": "\\bdes\\b", "ci": true},
-        {"re": "des-ede|desede|des_ede", "ci": true},
-        {"re": "triple-?des", "ci": true},
-        {"re": "\\b3des\\b|\\bdes3\\b", "ci": true},
-        {"re": "\\btdea\\b", "ci": true},
-        {"re": "DES_CBC|DES_ECB", "ci": true}
+        {
+          "re": "\\bdes\\b",
+          "ci": true
+        },
+        {
+          "re": "des-ede|desede|des_ede",
+          "ci": true
+        },
+        {
+          "re": "triple-?des",
+          "ci": true
+        },
+        {
+          "re": "\\b3des\\b|\\bdes3\\b",
+          "ci": true
+        },
+        {
+          "re": "\\btdea\\b",
+          "ci": true
+        },
+        {
+          "re": "DES_CBC|DES_ECB",
+          "ci": true
+        }
       ],
       "recommendation": "Replace with AES-256-GCM. TDEA (112-bit symmetric) is disallowed in 2030 per IR 8547 and already restricted by SP 800-131A; single DES is broken.",
       "phase": 1,
-      "ref": "NIST IR 8547 (112-bit symmetric); SP 800-131A"
+      "ref": "NIST IR 8547 (112-bit symmetric); SP 800-131A",
+      "role": "implement"
     },
     {
       "id": "CQR-RC4",
@@ -213,10 +555,20 @@
       "target": "any",
       "context": "any",
       "algorithm": "RC4",
-      "patterns": [{"re": "\\brc4\\b", "ci": true}, {"re": "arcfour", "ci": true}],
+      "patterns": [
+        {
+          "re": "\\brc4\\b",
+          "ci": true
+        },
+        {
+          "re": "arcfour",
+          "ci": true
+        }
+      ],
       "recommendation": "Remove RC4: prohibited (RFC 7465, SP 800-131A). Replace with AES-256-GCM.",
       "phase": 1,
-      "ref": "RFC 7465; NIST SP 800-131A"
+      "ref": "RFC 7465; NIST SP 800-131A",
+      "role": "implement"
     },
     {
       "id": "CQR-WEAK-SYM",
@@ -227,14 +579,27 @@
       "context": "any",
       "algorithm": "Blowfish",
       "patterns": [
-        {"re": "\\brc2\\b", "ci": true},
-        {"re": "blowfish", "ci": true},
-        {"re": "bf-(cbc|cfb|ecb)", "ci": true},
-        {"re": "idea-(cbc|cfb|ecb|ofb)", "ci": true}
+        {
+          "re": "\\brc2\\b",
+          "ci": true
+        },
+        {
+          "re": "blowfish",
+          "ci": true
+        },
+        {
+          "re": "bf-(cbc|cfb|ecb)",
+          "ci": true
+        },
+        {
+          "re": "idea-(cbc|cfb|ecb|ofb)",
+          "ci": true
+        }
       ],
       "recommendation": "Replace legacy 64-bit-block ciphers with AES-256-GCM.",
       "phase": 1,
-      "ref": "NIST SP 800-131A"
+      "ref": "NIST SP 800-131A",
+      "role": "implement"
     },
     {
       "id": "CQR-AES128",
@@ -244,10 +609,20 @@
       "target": "any",
       "context": "any",
       "algorithm": "AES-128-Generic",
-      "patterns": [{"re": "aes[-_]?128", "ci": true}, {"re": "\\bkAes128\\b", "ci": true}],
+      "patterns": [
+        {
+          "re": "aes[-_]?128",
+          "ci": true
+        },
+        {
+          "re": "\\bkAes128\\b",
+          "ci": true
+        }
+      ],
       "recommendation": "AES-128 sits at NIST security category 1 (IR 8547 Table 6): Grover's algorithm halves effective key search. Where category 1+ is required (long-lived confidentiality), move to AES-256.",
       "phase": 4,
-      "ref": "NIST IR 8547 Table 6"
+      "ref": "NIST IR 8547 Table 6",
+      "role": "implement"
     },
     {
       "id": "CQR-ECB-MODE",
@@ -258,16 +633,35 @@
       "context": "any",
       "algorithm": "AES-256-ECB",
       "patterns": [
-        {"re": "-ecb\\b", "ci": true},
-        {"re": "_ecb\\b", "ci": true},
-        {"re": "AES\\/ECB", "ci": true},
-        {"re": "MODE_ECB", "ci": true},
-        {"re": "ECBMode", "ci": true},
-        {"re": "modes\\.ECB|ECB\\(\\)", "ci": true}
+        {
+          "re": "-ecb\\b",
+          "ci": true
+        },
+        {
+          "re": "_ecb\\b",
+          "ci": true
+        },
+        {
+          "re": "AES\\/ECB",
+          "ci": true
+        },
+        {
+          "re": "MODE_ECB",
+          "ci": true
+        },
+        {
+          "re": "ECBMode",
+          "ci": true
+        },
+        {
+          "re": "modes\\.ECB|ECB\\(\\)",
+          "ci": true
+        }
       ],
       "recommendation": "ECB leaks plaintext structure (SP 800-38A advises against). Use AES-256-GCM (AEAD) instead.",
       "phase": 1,
-      "ref": "NIST SP 800-38A"
+      "ref": "NIST SP 800-38A",
+      "role": "implement"
     },
     {
       "id": "CQR-TLS-RSA-KEX",
@@ -277,10 +671,16 @@
       "target": "any",
       "context": "key-establishment",
       "algorithm": "RSA-Generic",
-      "patterns": [{"re": "TLS_RSA_", "ci": true}],
+      "patterns": [
+        {
+          "re": "TLS_RSA_",
+          "ci": true
+        }
+      ],
       "recommendation": "Static RSA key exchange has no forward secrecy and is Shor-vulnerable. Remove TLS_RSA_* suites; require (EC)DHE with PQ groups (TLS 1.3 + X25519MLKEM768).",
       "phase": 2,
-      "ref": "NIST IR 8547 Table 4"
+      "ref": "NIST IR 8547 Table 4",
+      "role": "use"
     },
     {
       "id": "CQR-TLS-LEGACY",
@@ -291,17 +691,39 @@
       "context": "any",
       "algorithm": null,
       "patterns": [
-        {"re": "SSLv2\\b", "ci": true},
-        {"re": "SSLv3\\b", "ci": true},
-        {"re": "SSLv23\\b", "ci": true},
-        {"re": "TLSv1\\.0\\b", "ci": true},
-        {"re": "TLSv1\\.1\\b", "ci": true},
-        {"re": "TLSv1\\b(?![-.\\d])", "ci": true},
-        {"re": "PROTOCOL_SSLv3|PROTOCOL_TLSv1\\b", "ci": true}
+        {
+          "re": "SSLv2\\b",
+          "ci": true
+        },
+        {
+          "re": "SSLv3\\b",
+          "ci": true
+        },
+        {
+          "re": "SSLv23\\b",
+          "ci": true
+        },
+        {
+          "re": "TLSv1\\.0\\b",
+          "ci": true
+        },
+        {
+          "re": "TLSv1\\.1\\b",
+          "ci": true
+        },
+        {
+          "re": "TLSv1\\b(?![-.\\d])",
+          "ci": true
+        },
+        {
+          "re": "PROTOCOL_SSLv3|PROTOCOL_TLSv1\\b",
+          "ci": true
+        }
       ],
       "recommendation": "SSLv2/v3/TLS1.0/1.1 cannot negotiate PQ key exchange. Require TLS 1.3 (or TLS 1.2 with PQ-hybrid groups) as the floor.",
       "phase": 1,
-      "ref": "NIST SP 800-52r2"
+      "ref": "NIST SP 800-52r2",
+      "role": "use"
     },
     {
       "id": "CQR-EXPORT-CIPHER",
@@ -312,14 +734,27 @@
       "context": "any",
       "algorithm": "RC4",
       "patterns": [
-        {"re": "EXP-(RC4|RSA|DES|EDH|DHE|MD5|RC2|SSL|DH)", "ci": true},
-        {"re": "[+]EXP\\b", "ci": true},
-        {"re": "EXPORT1024|exp1024", "ci": true},
-        {"re": "SSL_CK_|SSL_EXPORT", "ci": true}
+        {
+          "re": "EXP-(RC4|RSA|DES|EDH|DHE|MD5|RC2|SSL|DH)",
+          "ci": true
+        },
+        {
+          "re": "[+]EXP\\b",
+          "ci": true
+        },
+        {
+          "re": "EXPORT1024|exp1024",
+          "ci": true
+        },
+        {
+          "re": "SSL_CK_|SSL_EXPORT",
+          "ci": true
+        }
       ],
       "recommendation": "Export-grade suites are broken (FREAK/Logjam class). Remove immediately.",
       "phase": 1,
-      "ref": "NIST SP 800-131A"
+      "ref": "NIST SP 800-131A",
+      "role": "use"
     },
     {
       "id": "CQR-MLKEM",
@@ -330,13 +765,23 @@
       "context": "key-establishment",
       "algorithm": "ML-KEM-768",
       "patterns": [
-        {"re": "ml[-_ ]?kem|mlkem", "ci": true},
-        {"re": "kyber", "ci": true},
-        {"re": "fips[- ]?203", "ci": true}
+        {
+          "re": "ml[-_ ]?kem|mlkem",
+          "ci": true
+        },
+        {
+          "re": "kyber",
+          "ci": true
+        },
+        {
+          "re": "fips[- ]?203",
+          "ci": true
+        }
       ],
       "recommendation": "Post-quantum KEM detected. Verify the parameter set is FIPS 203 ML-KEM (not a draft Kyber round artifact) and that ML-KEM-768+ is used.",
       "phase": 0,
-      "ref": "FIPS 203; NIST IR 8547 Table 5"
+      "ref": "FIPS 203; NIST IR 8547 Table 5",
+      "role": "implement"
     },
     {
       "id": "CQR-MLDSA",
@@ -347,13 +792,23 @@
       "context": "signature",
       "algorithm": "ML-DSA-65",
       "patterns": [
-        {"re": "ml[-_ ]?dsa|mldsa", "ci": true},
-        {"re": "dilithium", "ci": true},
-        {"re": "fips[- ]?204", "ci": true}
+        {
+          "re": "ml[-_ ]?dsa|mldsa",
+          "ci": true
+        },
+        {
+          "re": "dilithium",
+          "ci": true
+        },
+        {
+          "re": "fips[- ]?204",
+          "ci": true
+        }
       ],
       "recommendation": "Post-quantum signature algorithm detected. Verify FIPS 204 conformance (ML-DSA-44/65/87, not draft Dilithium round artifacts).",
       "phase": 0,
-      "ref": "FIPS 204; NIST IR 8547 Table 3"
+      "ref": "FIPS 204; NIST IR 8547 Table 3",
+      "role": "implement"
     },
     {
       "id": "CQR-SLHDSA",
@@ -364,13 +819,23 @@
       "context": "signature",
       "algorithm": "SLH-DSA-SHA2-128s",
       "patterns": [
-        {"re": "slh[-_ ]?dsa|slhdsa", "ci": true},
-        {"re": "sphincs", "ci": true},
-        {"re": "fips[- ]?205", "ci": true}
+        {
+          "re": "slh[-_ ]?dsa|slhdsa",
+          "ci": true
+        },
+        {
+          "re": "sphincs",
+          "ci": true
+        },
+        {
+          "re": "fips[- ]?205",
+          "ci": true
+        }
       ],
       "recommendation": "Stateless hash-based signature detected. Preferred for firmware / long-lived anchors where conservative security matters; verify FIPS 205 parameter set.",
       "phase": 0,
-      "ref": "FIPS 205; NIST IR 8547 Table 3"
+      "ref": "FIPS 205; NIST IR 8547 Table 3",
+      "role": "implement"
     },
     {
       "id": "CQR-FALCON",
@@ -380,10 +845,16 @@
       "target": "any",
       "context": "signature",
       "algorithm": "FN-DSA-512",
-      "patterns": [{"re": "falcon|fn[-_ ]?dsa", "ci": true}],
+      "patterns": [
+        {
+          "re": "falcon|fn[-_ ]?dsa",
+          "ci": true
+        }
+      ],
       "recommendation": "FN-DSA (FIPS 206) is not yet in IR 8547's approved signature list - treat as pre-standard. Avoid for compliance-critical paths until published; ML-DSA-65 is the safe default today.",
       "phase": 0,
-      "ref": "NIST IR 8547 Table 3; FIPS 206 (draft)"
+      "ref": "NIST IR 8547 Table 3; FIPS 206 (draft)",
+      "role": "implement"
     },
     {
       "id": "CQR-HYBRID-KEX",
@@ -394,15 +865,31 @@
       "context": "key-establishment",
       "algorithm": "X25519MLKEM768",
       "patterns": [
-        {"re": "x25519mlkem768|mlkem768x25519", "ci": true},
-        {"re": "x25519kyber768|kyber768x25519", "ci": true},
-        {"re": "x25519mlkem1024|mlkem1024x25519", "ci": true},
-        {"re": "sntrup761x25519", "ci": true},
-        {"re": "x-wing|xwing", "ci": true}
+        {
+          "re": "x25519mlkem768|mlkem768x25519",
+          "ci": true
+        },
+        {
+          "re": "x25519kyber768|kyber768x25519",
+          "ci": true
+        },
+        {
+          "re": "x25519mlkem1024|mlkem1024x25519",
+          "ci": true
+        },
+        {
+          "re": "sntrup761x25519",
+          "ci": true
+        },
+        {
+          "re": "x-wing|xwing",
+          "ci": true
+        }
       ],
       "recommendation": "Hybrid PQ key exchange detected. Prefer ML-KEM-based hybrids (X25519MLKEM768); X25519Kyber768Draft00 targets should upgrade (draft Kyber), sntrup761 hybrids are not NIST-approved.",
       "phase": 0,
-      "ref": "FIPS 203; NIST IR 8547 Sec 3.2"
+      "ref": "FIPS 203; NIST IR 8547 Sec 3.2",
+      "role": "implement"
     },
     {
       "id": "CQR-STATEFUL-SIG",
@@ -413,12 +900,19 @@
       "context": "signature",
       "algorithm": "XMSS",
       "patterns": [
-        {"re": "\\bxmss(mt)?\\b", "ci": true},
-        {"re": "\\blms\\b|lms-sig|hs-sig|\\bHSS\\b", "ci": true}
+        {
+          "re": "\\bxmss(mt)?\\b",
+          "ci": true
+        },
+        {
+          "re": "\\blms\\b|lms-sig|hs-sig|\\bHSS\\b",
+          "ci": true
+        }
       ],
       "recommendation": "Stateful hash-based signatures (SP 800-208) are quantum-safe but state management is critical: a single key reuse is catastrophic. Ensure rigorous one-time-key tracking.",
       "phase": 0,
-      "ref": "SP 800-208; NIST IR 8547 Table 3"
+      "ref": "SP 800-208; NIST IR 8547 Table 3",
+      "role": "implement"
     },
     {
       "id": "CQR-PRIVATE-KEY",
@@ -429,10 +923,16 @@
       "context": "any",
       "algorithm": null,
       "assetType": "related-crypto-material",
-      "patterns": [{"re": "-----BEGIN (RSA |EC |DSA |ENCRYPTED |OPENSSH |PGP )?PRIVATE KEY-----", "ci": false}],
+      "patterns": [
+        {
+          "re": "-----BEGIN (RSA |EC |DSA |ENCRYPTED |OPENSSH |PGP )?PRIVATE KEY-----",
+          "ci": false
+        }
+      ],
       "recommendation": "Private key material discovered. Inventory it in your key management system; unencrypted keys on disk violate key-protection baselines (favor HSM/KMS or at minimum passphrase-encrypted PKCS#8). Also note: any RSA/ECC key here inherits the quantum-vulnerability of its algorithm.",
       "phase": 0,
-      "ref": "NIST SP 800-57 Pt.1"
+      "ref": "NIST SP 800-57 Pt.1",
+      "role": "implement"
     },
     {
       "id": "CQR-CERTIFICATE",
@@ -444,12 +944,19 @@
       "algorithm": null,
       "assetType": "certificate",
       "patterns": [
-        {"re": "-----BEGIN CERTIFICATE-----", "ci": false},
-        {"re": "-----BEGIN TRUSTED CERTIFICATE-----", "ci": false}
+        {
+          "re": "-----BEGIN CERTIFICATE-----",
+          "ci": false
+        },
+        {
+          "re": "-----BEGIN TRUSTED CERTIFICATE-----",
+          "ci": false
+        }
       ],
       "recommendation": "Certificate discovered. Record its signature algorithm and public-key algorithm in your crypto inventory: any RSA/ECDSA certificate must be re-issued with PQ (or composite) algorithms before the 2030-2035 deadlines.",
       "phase": 0,
-      "ref": "NIST IR 8547 Sec 4.2"
+      "ref": "NIST IR 8547 Sec 4.2",
+      "role": "implement"
     },
     {
       "id": "CQR-NGX-PROTO",
@@ -460,10 +967,17 @@
       "context": "any",
       "algorithm": null,
       "analyzer": "tls-protocols",
-      "patterns": [{"re": "ssl_protocols\\s+([^;\\n]+)", "ci": true, "group": 1}],
+      "patterns": [
+        {
+          "re": "ssl_protocols\\s+([^;\\n]+)",
+          "ci": true,
+          "group": 1
+        }
+      ],
       "recommendation": "Configure TLS protocol floor at TLS 1.3 (or TLS 1.2 minimum). SSLv3/TLS1.0/1.1 cannot carry PQ key exchange.",
       "phase": 1,
-      "ref": "NIST SP 800-52r2"
+      "ref": "NIST SP 800-52r2",
+      "role": "use"
     },
     {
       "id": "CQR-CIPHER-STRING",
@@ -475,15 +989,36 @@
       "algorithm": null,
       "analyzer": "cipher-string",
       "patterns": [
-        {"re": "ssl_ciphers\\s+([^;\\n]+)", "ci": true, "group": 1},
-        {"re": "SSLCipherSuite\\s+([^\\n]+)", "ci": true, "group": 1},
-        {"re": "CipherString\\s*=\\s*([^\\n]+)", "ci": true, "group": 1},
-        {"re": "ssl_cipher_list\\s*=\\s*([^\\n]+)", "ci": true, "group": 1},
-        {"re": "(?:cipher_suites|CipherSuites|cipher-suites)\\s*[=:]\\s*([^\\n\\r]+)", "ci": true, "group": 1}
+        {
+          "re": "ssl_ciphers\\s+([^;\\n]+)",
+          "ci": true,
+          "group": 1
+        },
+        {
+          "re": "SSLCipherSuite\\s+([^\\n]+)",
+          "ci": true,
+          "group": 1
+        },
+        {
+          "re": "CipherString\\s*=\\s*([^\\n]+)",
+          "ci": true,
+          "group": 1
+        },
+        {
+          "re": "ssl_cipher_list\\s*=\\s*([^\\n]+)",
+          "ci": true,
+          "group": 1
+        },
+        {
+          "re": "(?:cipher_suites|CipherSuites|cipher-suites)\\s*[=:]\\s*([^\\n\\r]+)",
+          "ci": true,
+          "group": 1
+        }
       ],
       "recommendation": "Audit the suite list: remove static-RSA/3DES/RC4/EXPORT/NULL suites, prefer TLS 1.3 AEAD suites, and enable a PQ-hybrid group.",
       "phase": 2,
-      "ref": "NIST IR 8547 Sec 3.2; SP 800-52r2"
+      "ref": "NIST IR 8547 Sec 3.2; SP 800-52r2",
+      "role": "use"
     },
     {
       "id": "CQR-SSH-KEX",
@@ -494,10 +1029,17 @@
       "context": "key-establishment",
       "algorithm": null,
       "analyzer": "ssh-kex",
-      "patterns": [{"re": "KexAlgorithms\\s+([^\\n\\r]+)", "ci": true, "group": 1}],
+      "patterns": [
+        {
+          "re": "KexAlgorithms\\s+([^\\n\\r]+)",
+          "ci": true,
+          "group": 1
+        }
+      ],
       "recommendation": "Prefer mlkem768x25519-sha256 (or sntrup761x25519) hybrid KEX; remove diffie-hellman-group1/sha1 variants.",
       "phase": 2,
-      "ref": "NIST IR 8547 Sec 3.2"
+      "ref": "NIST IR 8547 Sec 3.2",
+      "role": "use"
     },
     {
       "id": "CQR-SSH-CIPHERS",
@@ -509,12 +1051,23 @@
       "algorithm": null,
       "analyzer": "ssh-ciphers",
       "patterns": [
-        {"re": "^Ciphers\\s+([^\\n\\r]+)", "ci": true, "group": 1, "m": true},
-        {"re": "^MACs\\s+([^\\n\\r]+)", "ci": true, "group": 1, "m": true}
+        {
+          "re": "^Ciphers\\s+([^\\n\\r]+)",
+          "ci": true,
+          "group": 1,
+          "m": true
+        },
+        {
+          "re": "^MACs\\s+([^\\n\\r]+)",
+          "ci": true,
+          "group": 1,
+          "m": true
+        }
       ],
       "recommendation": "Use AES-256-GCM / chacha20-poly1305 and SHA-2 MACs; remove 3des/arcfour/aes*-cbc/hmac-sha1.",
       "phase": 1,
-      "ref": "NIST SP 800-131A"
+      "ref": "NIST SP 800-131A",
+      "role": "use"
     },
     {
       "id": "CQR-IPSEC",
@@ -526,12 +1079,21 @@
       "algorithm": null,
       "analyzer": "ipsec-ike",
       "patterns": [
-        {"re": "\\bike\\s*=\\s*([^\\n\\r]+)", "ci": true, "group": 1},
-        {"re": "\\besp\\s*=\\s*([^\\n\\r]+)", "ci": true, "group": 1}
+        {
+          "re": "\\bike\\s*=\\s*([^\\n\\r]+)",
+          "ci": true,
+          "group": 1
+        },
+        {
+          "re": "\\besp\\s*=\\s*([^\\n\\r]+)",
+          "ci": true,
+          "group": 1
+        }
       ],
       "recommendation": "IPsec proposals have no PQ key exchange in most stacks: upgrade IKE to a version supporting ML-KEM (e.g. hybrid groups) and use AES-256/SHA-2 in the interim.",
       "phase": 2,
-      "ref": "NIST IR 8547 Sec 3.2"
+      "ref": "NIST IR 8547 Sec 3.2",
+      "role": "use"
     },
     {
       "id": "CQR-OPENSSL-GROUPS",
@@ -543,12 +1105,22 @@
       "algorithm": null,
       "analyzer": "openssl-groups",
       "patterns": [
-        {"re": "^\\s*Groups\\s*=\\s*([^\\n\\r]+)", "ci": true, "group": 1, "m": true},
-        {"re": "ssl_ecdh_curve\\s+([^;\\n\\r]+)", "ci": true, "group": 1}
+        {
+          "re": "^\\s*Groups\\s*=\\s*([^\\n\\r]+)",
+          "ci": true,
+          "group": 1,
+          "m": true
+        },
+        {
+          "re": "ssl_ecdh_curve\\s+([^;\\n\\r]+)",
+          "ci": true,
+          "group": 1
+        }
       ],
       "recommendation": "Add X25519MLKEM768 to the supported groups (OpenSSL 3.5+ default) so clients can negotiate PQ key establishment.",
       "phase": 2,
-      "ref": "NIST IR 8547 Sec 3.2; FIPS 203"
+      "ref": "NIST IR 8547 Sec 3.2; FIPS 203",
+      "role": "use"
     },
     {
       "id": "CQR-OPENSSL-SECLEVEL",
@@ -559,10 +1131,17 @@
       "context": "any",
       "algorithm": null,
       "analyzer": "seclevel",
-      "patterns": [{"re": "@SECLEVEL\\s*=\\s*([0-5])", "ci": true, "group": 1}],
+      "patterns": [
+        {
+          "re": "@SECLEVEL\\s*=\\s*([0-5])",
+          "ci": true,
+          "group": 1
+        }
+      ],
       "recommendation": "@SECLEVEL=0/1 disables certificate and protocol hardening (allows 80-bit primitives). Use >=2 (ideally 3) so weak classical crypto cannot creep back in during migration.",
       "phase": 1,
-      "ref": "OpenSSL SSL_CTX_set_security_level docs"
+      "ref": "OpenSSL SSL_CTX_set_security_level docs",
+      "role": "use"
     },
     {
       "id": "CQR-JKS-LEGACY",
@@ -573,10 +1152,16 @@
       "context": "any",
       "algorithm": null,
       "assetType": "related-crypto-material",
-      "patterns": [{"re": "\\.jks\\b", "ci": true}],
+      "patterns": [
+        {
+          "re": "\\.jks\\b",
+          "ci": true
+        }
+      ],
       "recommendation": "JKS is a legacy proprietary keystore format. Migrate to PKCS#12 (which also eases later PQ certificate rollover).",
       "phase": 1,
-      "ref": "Java PKCS12 keystore guidance"
+      "ref": "Java PKCS12 keystore guidance",
+      "role": "implement"
     },
     {
       "id": "CQR-KEYSTORE",
@@ -588,13 +1173,23 @@
       "algorithm": null,
       "assetType": "related-crypto-material",
       "patterns": [
-        {"re": "keystore\\s*=", "ci": true},
-        {"re": "KeyStore\\.getInstance", "ci": true},
-        {"re": "\\bpkcs12\\b|\\.p12\\b|\\.pfx\\b", "ci": true}
+        {
+          "re": "keystore\\s*=",
+          "ci": true
+        },
+        {
+          "re": "KeyStore\\.getInstance",
+          "ci": true
+        },
+        {
+          "re": "\\bpkcs12\\b|\\.p12\\b|\\.pfx\\b",
+          "ci": true
+        }
       ],
       "recommendation": "Keystore discovered. Inventory the keys/certificates inside it and plan their PQ migration (new key generation + re-issuance chain).",
       "phase": 0,
-      "ref": "NIST SP 800-57 Pt.1"
+      "ref": "NIST SP 800-57 Pt.1",
+      "role": "implement"
     }
   ]
 }

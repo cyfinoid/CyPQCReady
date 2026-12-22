@@ -42,7 +42,7 @@ class TestScan(CliCase):
              "2026-12-21T00:00:00Z", "--quiet"])
         self.assertEqual(code, 0)
         inv = json.loads(out)
-        self.assertEqual(inv["schema"], "cypqcready.inventory/1")
+        self.assertEqual(inv["schema"], "cypqcready.inventory/2")
         self.assertEqual(inv["readiness"]["findingsCount"], 89)
 
     def test_scan_out_directory_writes_all_formats(self):

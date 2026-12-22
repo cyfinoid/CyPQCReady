@@ -138,3 +138,114 @@ def validate_file(path: str) -> tuple[str, list[str]]:
         return "inventory", issues
     return "unknown", ["document is neither CycloneDX CBOM, SPDX 3.x, nor a "
                        "cypqcready inventory document"]
+
+
+# ------------------------------------------------------- CERT-In profile
+# data/certin-map.json is the clause-level source of truth (synced into the
+# package data dir by scripts/sync_data.py).
+
+CERTIN_PREFIX = "cypqcready:certin:"
+
+
+def _load_certin_map() -> dict:
+    path = Path(__file__).resolve().parent / "data" / "certin-map.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _component_properties(comp: dict) -> dict[str, str]:
+    return {p.get("name", ""): str(p.get("value", ""))
+            for p in comp.get("properties") or []}
+
+
+def _native_present(comp: dict, cp: dict, path: str) -> bool:
+    """True when the dot-path exists on the component or cryptoProperties.
+    'component.*' resolves on the component; 'cryptoProperties.*' (and bare
+    cryptoProperties leaves) resolve inside cryptoProperties. Composite
+    paths ('a|b') pass when either alternative exists."""
+    for alt in path.split("|"):
+        if alt.startswith("component."):
+            node: object = comp
+            parts = alt[len("component."):]
+        else:
+            node = cp
+            parts = alt
+            if parts.startswith("cryptoProperties."):
+                parts = parts[len("cryptoProperties."):]
+        ok = True
+        for part in parts.split("."):
+            if not isinstance(node, dict) or part not in node:
+                ok = False
+                break
+            node = node[part]
+        if ok:
+            return True
+    return False
+
+
+def certin_profile(text: str) -> list[str]:
+    """CERT-In v2.0 minimum-element conformance issues for a CycloneDX CBOM.
+
+    Checks Table 5 §4.2 data fields (as cypqcready:certin:* properties) and
+    Table 9 per-asset-type elements (native cryptoProperties fields or
+    properties). Values of "unknown" are permitted — the guideline's fields
+    must be *present*; honest unknowns are auditable — but the §3.3.2.2
+    unique identifier must resolve beyond "unknown".
+    """
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError as e:
+        return [f"invalid JSON: {e}"]
+    if doc.get("bomFormat") not in ("CycloneDX", "CBOM"):
+        return ["cert-in profile applies to CycloneDX CBOM documents"]
+    cmap = _load_certin_map()
+    prefix = cmap["meta"].get("propertyPrefix", CERTIN_PREFIX)
+    unknown = cmap["meta"].get("unknownMarker", "unknown")
+
+    issues: list[str] = []
+
+    def missing_field(where: str, field_id: str, label: str, clause: str):
+        issues.append(f"{where}: CERT-In {clause} field {label!r} "
+                      f"({prefix}{field_id}) missing")
+
+    for i, comp in enumerate(doc.get("components") or []):
+        where = f"components[{i}] ({comp.get('name', '?')})"
+        props = _component_properties(comp)
+        for field in cmap["sbomDataFields"]:
+            fid = field["id"]
+            if "property" not in field:
+                continue  # native fields: presence checked structurally
+            key = f"{prefix}{fid}"
+            if key not in props:
+                missing_field(where, fid, field["label"], field["clause"])
+        cp = comp.get("cryptoProperties") or {}
+        at = cp.get("assetType")
+        elements = cmap["cryptoAssetElements"].get(at) or []
+        for el in elements:
+            if not el.get("required", True):
+                continue  # conditional elements (e.g. classicalSecurityLevel
+                # when unknown) are report-level, not profile failures
+            if "property" in el:
+                key = el.get("propertyName") or f"{prefix}{el['id']}"
+                if key not in props:
+                    issues.append(f"{where}: CERT-In {el['clause']} "
+                                  f"{at} element {el['label']!r} "
+                                  f"({key}) missing")
+            elif "native" in el and not _native_present(comp, cp, el["native"]):
+                issues.append(f"{where}: CERT-In {el['clause']} {at} "
+                              f"element {el['label']!r} "
+                              f"({el['native']}) missing")
+        uid = props.get(f"{prefix}uniqueIdentifier")
+        if uid == unknown:
+            issues.append(f"{where}: CERT-In §3.3.2.2 unique identifier is "
+                          f"{unknown!r} — provide supplier/namespace in "
+                          f"cypqcready.json or via --supplier/--namespace")
+
+    # Document-level: Table 5 timestamp and the §4.2.16 author of data.
+    md = doc.get("metadata") or {}
+    if not md.get("timestamp"):
+        issues.append("metadata: CERT-In Table 5 §4.2.17 Timestamp missing")
+    supplier = (md.get("supplier") or {}).get("name")
+    if not supplier:
+        issues.append("metadata.supplier: CERT-In §4.2.4 supplier missing — "
+                      "set it in cypqcready.json (or --supplier)")
+    return issues

@@ -31,7 +31,7 @@ class TestGeneratedArtifactsInSync(unittest.TestCase):
                          f"generated artifacts stale:\n{r.stdout}{r.stderr}")
 
     def test_cli_package_data_matches_source(self):
-        for name in ("registry.json", "rules.json"):
+        for name in ("registry.json", "rules.json", "certin-map.json"):
             src = (REPO / "data" / name).read_text(encoding="utf-8")
             copy = (REPO / "cli" / "cypqcready" / "data" / name).read_text(
                 encoding="utf-8")

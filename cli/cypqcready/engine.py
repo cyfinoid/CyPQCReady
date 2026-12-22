@@ -12,9 +12,28 @@ import re
 from pathlib import Path
 
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
+from . import asn1min
 from .util import fnv1a32, truncate
 
 SEVERITY_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+
+# Canonical TLS protocol labels (CERT-In Table 9 protocols: Version).
+_TLS_VERSION_CANON = {
+    "sslv2": "SSLv2", "sslv3": "SSLv3",
+    "tlsv1": "TLS 1.0", "tlsv1.0": "TLS 1.0",
+    "tlsv1.1": "TLS 1.1", "tlsv1.2": "TLS 1.2", "tlsv1.3": "TLS 1.3",
+}
+_TLS_VERSION_RE = re.compile(r"\b(SSLv[23]|TLSv1(?:\.[0-3])?)\b", re.IGNORECASE)
+
+
+def tls_versions_in(text: str) -> list[str]:
+    """Sorted unique canonical TLS/SSL protocol labels mentioned in text."""
+    found = set()
+    for m in _TLS_VERSION_RE.finditer(text or ""):
+        canon = _TLS_VERSION_CANON.get(m.group(1).lower())
+        if canon:
+            found.add(canon)
+    return sorted(found)
 
 PSEUDO_ASSET_NAMES = {
     "@certificate": "X.509 certificates (PEM)",
@@ -252,7 +271,7 @@ class Engine:
                 sev = "info"
 
             fid = f"{rule['id']}|{file}|{line_no}|{fnv1a32(match_text + note)}"
-            findings.append({
+            finding = {
                 "id": fid,
                 "ruleId": rule["id"],
                 "severity": sev,
@@ -265,11 +284,23 @@ class Engine:
                 "note": truncate(note, 200),
                 "algorithm": algorithm,
                 "assetType": extra.get("assetType", rule.get("assetType", "algorithm")),
+                "role": extra.get("role", rule.get("role", "implement")),
+                "cipherSuite": extra.get("cipherSuite"),
                 "recommendation": rule["recommendation"],
                 "phase": rule.get("phase", 2),
                 "ref": rule.get("ref", ""),
                 "engine": "builtin",
-            })
+            }
+            # Table 9 protocol Version: analyzers emit the canonical list
+            # (tls-protocols); legacy-TLS findings scan the *whole line* so
+            # multi-token directives ("SSLv3 TLSv1 TLSv1.1") keep every
+            # version, not just the first regex hit.
+            tls_versions = extra.get("tlsVersions")
+            if rule["id"] == "CQR-TLS-LEGACY":
+                tls_versions = tls_versions_in(line)
+            if tls_versions:
+                finding["tlsVersions"] = tls_versions
+            findings.append(finding)
         return findings
 
     def scan_text(self, file: str, text: str, kind: str) -> list[dict]:
@@ -291,7 +322,28 @@ class Engine:
                     findings.extend(
                         self._make_finding(rule, file, line_no, line, hit, hint)
                     )
+        self._attach_material(text, findings)
         return findings
+
+    @staticmethod
+    def _attach_material(text: str, findings: list[dict]) -> None:
+        """Attach CERT-In Table 9 material fields to material findings.
+
+        Certificates gain subject/issuer/validity/signature-algorithm/public
+        key (parsed via asn1min); private keys gain algorithm and size.
+        Unparseable blocks stay untouched — the emitters then omit the
+        fields instead of fabricating them. Cipher-suite and TLS-version
+        context is attached the same way for protocol findings.
+        """
+        for f in findings:
+            if f["ruleId"] == "CQR-CERTIFICATE":
+                cert = asn1min.cert_fields_for_line(text, f["line"])
+                if cert:
+                    f["cert"] = cert
+            elif f["ruleId"] == "CQR-PRIVATE-KEY":
+                key = asn1min.key_fields_for_line(text, f["line"])
+                if key:
+                    f["key"] = key
 
     # -------------------------------------------------------------- scanning
 
@@ -389,10 +441,43 @@ class Engine:
             g = groups.setdefault(key, {
                 "id": key, "occurrences": 0, "files": set(),
                 "maxSeverity": "info", "findingIds": [],
+                "roles": set(), "versions": set(), "suites": set(),
             })
             g["occurrences"] += 1
             g["files"].add(f["file"])
             g["findingIds"].append(f["id"])
+            if f.get("role"):
+                g["roles"].add(f["role"])
+            if f.get("tlsVersions"):
+                g["versions"].update(f["tlsVersions"])
+            # Table 9 protocols: cipher suites belong to the protocol
+            # asset, even when the finding itself groups by algorithm
+            # (e.g. an AES-128-GCM suite token in a cipher list). A
+            # finding that already groups into @tls-config (NULL suites)
+            # is counted once via its own group; others contribute one
+            # protocol-config occurrence each.
+            if f.get("cipherSuite"):
+                g["suites"].add(f["cipherSuite"])
+                if key != "@tls-config":
+                    tg = groups.get("@tls-config")
+                    if tg is None:
+                        tg = groups["@tls-config"] = {
+                            "id": "@tls-config", "occurrences": 0,
+                            "files": set(), "maxSeverity": "info",
+                            "findingIds": [], "roles": set(),
+                            "versions": set(), "suites": set(),
+                        }
+                    tg["suites"].add(f["cipherSuite"])
+                    tg["occurrences"] += 1
+                    tg["files"].add(f["file"])
+                    if SEVERITY_ORDER.get(f["severity"], 0) > \
+                            SEVERITY_ORDER.get(tg["maxSeverity"], 0):
+                        tg["maxSeverity"] = f["severity"]
+            # First (deterministic) parsed material wins for the asset.
+            if f.get("cert") and "cert" not in g:
+                g["cert"] = f["cert"]
+            if f.get("key") and "key" not in g:
+                g["key"] = f["key"]
             if SEVERITY_ORDER.get(f["severity"], 0) > SEVERITY_ORDER.get(g["maxSeverity"], 0):
                 g["maxSeverity"] = f["severity"]
 
@@ -408,12 +493,14 @@ class Engine:
                 "occurrences": g["occurrences"],
                 "files": sorted(g["files"]),
                 "findingIds": g["findingIds"],
+                "roles": sorted(g["roles"]),
             }
             if entry:
                 asset.update({
                     "algorithm": {
                         "primitive": entry["primitive"],
                         "family": entry.get("family"),
+                        "mode": entry.get("mode"),
                         "oid": entry.get("oid"),
                         "calId": entry.get("calId"),
                         "classicalBits": entry.get("classicalBits"),
@@ -425,6 +512,18 @@ class Engine:
                         "hybrid": entry.get("hybrid", False),
                     },
                 })
+            if "cert" in g:
+                asset["cert"] = g["cert"]
+                exts = {Path(f["file"]).suffix.lower() or "none"
+                        for f in findings if f["id"] in g["findingIds"]}
+                asset["certExts"] = sorted(exts)
+            if "key" in g:
+                asset["key"] = g["key"]
+            if key == "@tls-config":
+                asset["protocol"] = {
+                    "versions": sorted(g["versions"]),
+                    "cipherSuites": sorted(g["suites"]),
+                }
             assets.append(asset)
         assets.sort(key=lambda a: (
             -SEVERITY_ORDER.get(a["severity"] or "info", 0),
@@ -502,7 +601,8 @@ class Engine:
         return phases
 
     def build_inventory(self, findings: list[dict], stats: dict,
-                        now_iso: str) -> dict:
+                        now_iso: str, org: dict | None = None,
+                        bom: dict | None = None) -> dict:
         # Global deterministic order: independent of file-walk order, and
         # mirrored by core.js so both engines emit identical documents.
         findings = sorted(findings, key=lambda f: (
@@ -522,6 +622,8 @@ class Engine:
                 "bytes": stats.get("bytes", 0),
                 "skippedExts": dict(sorted(stats.get("skippedExts", {}).items())),
                 "excludes": stats.get("excludes", []),
+                "org": org or {},
+                "bom": bom or {},
             },
             "readiness": readiness,
             "assets": assets,
@@ -546,16 +648,23 @@ def _tok(value: str) -> list[str]:
 
 def _an_tls_protocols(eng, rule, captured, line, match_text):
     low_tokens = [t.lstrip("+-").lower() for t in _tok(captured)]
+    versions = tls_versions_in(" ".join(low_tokens))
     out = []
     if any(t in ("sslv2", "sslv3") for t in low_tokens):
-        out.append({"severity": "critical", "note": "SSLv2/SSLv3 protocol enabled"})
+        out.append({"severity": "critical", "note": "SSLv2/SSLv3 protocol enabled",
+                    "tlsVersions": versions or ["SSLv3"]})
     elif any(t in ("tlsv1", "tlsv1.0", "tlsv1.1") for t in low_tokens):
-        out.append({"severity": "medium",
+        out.append({"severity": "medium", "tlsVersions": versions or ["TLS 1.0"],
                     "note": "TLS 1.0/1.1 enabled - cannot negotiate PQ key exchange"})
     if any(t == "all" for t in low_tokens):
         out.append({"severity": "low",
                     "note": "protocol 'all' in use - verify negotiated floor"})
-    return out or [{"severity": "low", "note": "protocol list present - verify floor >= TLS 1.3"}]
+    if not out:
+        out = [{"severity": "low",
+                "note": "protocol list present - verify floor >= TLS 1.3"}]
+    if versions and not any(e.get("tlsVersions") for e in out):
+        out[0]["tlsVersions"] = versions
+    return out
 
 
 def _suite_parts(token: str):
@@ -613,13 +722,15 @@ def _an_cipher_string(eng, rule, captured, line, match_text):
             elif "DES" in up:
                 algorithm = "DES"
             out.append({"severity": "critical", "algorithm": algorithm,
+                        "cipherSuite": tok,
                         "note": f"broken/export suite in cipher list: {tok}"})
             continue
         if up in tls13:
             enc_id = tls13[up].get("enc")
             mac_id = tls13[up].get("mac")
             out.append({"severity": "medium" if enc_id == "AES-128-GCM" else "info",
-                        "algorithm": enc_id, "note": f"TLS 1.3 suite {tok}"})
+                        "algorithm": enc_id, "cipherSuite": tok,
+                        "note": f"TLS 1.3 suite {tok}"})
             if mac_id:
                 out.append({"severity": "info", "algorithm": mac_id,
                             "note": f"TLS 1.3 suite hash {tok}"})
@@ -639,15 +750,19 @@ def _an_cipher_string(eng, rule, captured, line, match_text):
         if enc_id is not None:
             if enc_id in ("3DES-TDEA", "DES", "RC4"):
                 out.append({"severity": "critical", "algorithm": enc_id,
+                            "cipherSuite": tok,
                             "note": f"broken cipher in {tok}"})
             elif enc_id.startswith("AES-128"):
                 out.append({"severity": "medium", "algorithm": enc_id,
+                            "cipherSuite": tok,
                             "note": f"AES-128 (category 1) in {tok}"})
             else:
                 out.append({"severity": "info", "algorithm": enc_id,
+                            "cipherSuite": tok,
                             "note": f"cipher in {tok}"})
         elif enc == "NULL":
             out.append({"severity": "critical", "algorithm": None,
+                        "cipherSuite": tok,
                         "note": f"NULL encryption suite {tok}"})
         mac_norm_key = re.sub(r"[^A-Z0-9]", "", mac or "")
         mac_map = eng._mac_norm.get(mac_norm_key) if mac_norm_key else None

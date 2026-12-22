@@ -96,6 +96,7 @@ def parse_semgrep_json(data: dict, engine: "Engine") -> list[dict]:
             "note": "",
             "algorithm": algorithm,
             "assetType": "algorithm",
+            "role": sanitize_role(meta.get("role")),
             "recommendation": recommendation,
             "phase": int(meta.get("phase", 2)),
             "ref": meta.get("ref", "semgrep"),
@@ -104,14 +105,23 @@ def parse_semgrep_json(data: dict, engine: "Engine") -> list[dict]:
     return findings
 
 
+def sanitize_role(value: object) -> str:
+    """CERT-In 8.4.2.4 implement-vs-use role; unknown metadata -> implement
+    (semgrep rules are code rules; config packs declare role: use)."""
+    v = str(value or "").lower()
+    return v if v in ("implement", "use") else "implement"
+
+
 def import_inventory(data: dict, engine: "Engine", stats_base: dict,
-                     now_iso: str) -> dict:
+                     now_iso: str, org: dict | None = None,
+                     bom: dict | None = None) -> dict:
     findings = parse_semgrep_json(data, engine)
     paths = sorted({f["file"] for f in findings})
     stats = dict(stats_base)
     stats["target"] = "semgrep-import"
     stats["filesScanned"] = len(paths)
-    return engine.build_inventory(findings, stats, now_iso)
+    return engine.build_inventory(findings, stats, now_iso,
+                                  org=org, bom=bom)
 
 
 def load(path: str) -> dict:

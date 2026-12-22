@@ -20,6 +20,7 @@ from contextlib import redirect_stdout
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
 from . import emit_cdx, emit_report, emit_sarif, emit_spdx
 from . import semgrep_import, validate as _validate
+from . import config as _config
 from .engine import Engine, SEVERITY_ORDER
 from .util import truncate
 
@@ -46,6 +47,26 @@ def _now_iso(now: str | None) -> str:
 def _build_engine() -> Engine:
     from . import load_registry, load_rules
     return Engine(load_registry(), load_rules())
+
+
+def _load_org_config(args, target: str | None = None) -> tuple[dict, dict]:
+    """cypqcready.json + CLI flag overrides -> (org, bom) for the inventory."""
+    try:
+        cfg = _config.load_config(getattr(args, "config", None), target)
+        cfg = _config.apply_overrides(
+            cfg,
+            supplier=getattr(args, "supplier", None),
+            author=getattr(args, "author", None),
+            namespace=getattr(args, "namespace", None),
+            license_id=getattr(args, "license", None),
+            component_version=getattr(args, "component_version", None),
+            bom_level=getattr(args, "bom_level", None),
+            bom_class=getattr(args, "bom_class", None),
+        )
+    except _config.ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(1)
+    return cfg.get("org", {}), cfg.get("bom", {})
 
 
 def _format_doc(inventory: dict, fmt: str, cdx_version: str):
@@ -147,8 +168,10 @@ def cmd_scan(args) -> int:
     if not target.exists():
         print(f"error: path does not exist: {target}", file=sys.stderr)
         return 1
+    org, bom = _load_org_config(args, str(target))
     findings, stats = engine.scan_root(str(target), excludes=args.exclude)
-    inventory = engine.build_inventory(findings, stats, _now_iso(args.now))
+    inventory = engine.build_inventory(findings, stats, _now_iso(args.now),
+                                       org=org, bom=bom)
 
     formats = args.format or ["table"]
     outputs = _emit_outputs(args, inventory)
@@ -194,8 +217,10 @@ def cmd_import_semgrep(args) -> int:
     stats = {"target": args.semgrep_json, "filesScanned": 0,
              "filesSkipped": 0, "binaryFiles": 0, "bytes": 0,
              "skippedExts": {}, "excludes": []}
+    org, bom = _load_org_config(args)
     inventory = semgrep_import.import_inventory(data, engine, stats,
-                                                _now_iso(args.now))
+                                                _now_iso(args.now),
+                                                org=org, bom=bom)
     outputs = _emit_outputs(args, inventory)
     if args.out:
         out = pathlib.Path(args.out)
@@ -228,6 +253,9 @@ def cmd_import_semgrep(args) -> int:
 def cmd_validate(args) -> int:
     try:
         kind, issues = _validate.validate_file(args.file)
+        if args.profile == "cert-in":
+            issues = issues + _validate.certin_profile(
+                pathlib.Path(args.file).read_text(encoding="utf-8"))
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -249,7 +277,7 @@ def cmd_selftest(_args) -> int:
     ok = True
     reg = engine.registry
     for alg in reg["algorithms"]:
-        for field in ("id", "name", "primitive", "impact", "status"):
+        for field in ("id", "name", "primitive", "impact", "status", "mode"):
             if field not in alg:
                 print(f"registry: algorithm {alg.get('id')!r} missing {field}")
                 ok = False
@@ -271,6 +299,12 @@ def cmd_selftest(_args) -> int:
             engine._patterns(rule)
         except re.error as e:
             print(f"rules: {rule['id']} pattern fails to compile: {e}")
+            ok = False
+    # CERT-In 8.4.2.4 implement-vs-use roles are mandatory rule metadata.
+    for rule in engine.rules["rules"]:
+        if rule.get("role") not in ("implement", "use"):
+            print(f"rules: {rule['id']} missing/invalid role "
+                  f"{rule.get('role')!r}")
             ok = False
     from .engine import ANALYZERS
     for rule in engine.rules["rules"]:
@@ -321,6 +355,24 @@ def build_parser() -> argparse.ArgumentParser:
                         help="exit 2 if any finding at or above this severity")
     common.add_argument("--now", default=None,
                         help="override timestamp (ISO-8601) for deterministic output")
+    common.add_argument("--config", default=None,
+                        help="path to cypqcready.json (default: target dir, then CWD)")
+    common.add_argument("--supplier", default=None,
+                        help="supplier name for CERT-In §4.2 data fields (overrides config)")
+    common.add_argument("--author", default=None,
+                        help="author-of-SBOM-data name for CERT-In §4.2.16 (overrides config)")
+    common.add_argument("--namespace", default=None,
+                        help="namespace for CERT-In unique identifiers, pkg:supplier/<ns>/... (overrides config)")
+    common.add_argument("--license", default=None, dest="license",
+                        help="SPDX license id for the scanned component (overrides config)")
+    common.add_argument("--component-version", default=None,
+                        help="version of the scanned component (overrides config)")
+    common.add_argument("--bom-level", default=None,
+                        choices=list(_config.BOM_LEVELS),
+                        help="CERT-In §3.1 SBOM level (overrides config)")
+    common.add_argument("--bom-class", default=None,
+                        choices=list(_config.BOM_CLASSES),
+                        help="CERT-In §3.2 SBOM classification (default analyzed)")
     common.add_argument("--no-color", action="store_true",
                         help="disable ANSI colors in table output")
     common.add_argument("--quiet", action="store_true",
@@ -338,6 +390,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_val = sub.add_parser("validate", help="validate a CBOM/SPDX/inventory file")
     p_val.add_argument("file")
+    p_val.add_argument("--profile", choices=["cert-in"], default=None,
+                       help="also check CERT-In v2.0 minimum-element "
+                            "conformance (Table 5 data fields, Table 9 "
+                            "crypto-asset elements)")
 
     sub.add_parser("selftest", help="verify registry/rules integrity")
 

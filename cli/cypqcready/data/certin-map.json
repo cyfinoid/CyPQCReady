@@ -1,0 +1,425 @@
+{
+  "meta": {
+    "name": "CERT-In Technical Guidelines conformance map",
+    "version": "1.0.0",
+    "generated": "hand-authored; see NOTICE.md for sources",
+    "source": "CERT-In Technical Guidelines on | SBOM | QBOM & CBOM | AIBOM | HBOM | Version 2.0, dated 09.07.2025, Indian CERT-In, MeitY, Government of India",
+    "url": "https://www.cert-in.org.in/PDF/TechnicalGuidelines-on-SBOM,QBOM&CBOM,AIBOM_and_HBOM_ver2.0.pdf",
+    "propertyPrefix": "cypqcready:certin:",
+    "unknownMarker": "unknown"
+  },
+  "sbomDataFields": [
+    {
+      "id": "name",
+      "label": "Component Name",
+      "clause": "Table 5 / §4.2.1",
+      "native": "component.name"
+    },
+    {
+      "id": "version",
+      "label": "Component Version",
+      "clause": "Table 5 / §4.2.2",
+      "native": "component.version|cryptoProperties.algorithmProperties.parameterSetIdentifier",
+      "required": false
+    },
+    {
+      "id": "description",
+      "label": "Component Description",
+      "clause": "Table 5 / §4.2.3",
+      "native": "component.description"
+    },
+    {
+      "id": "supplier",
+      "label": "Component Supplier",
+      "clause": "Table 5 / §4.2.4",
+      "property": "supplier"
+    },
+    {
+      "id": "license",
+      "label": "Component License",
+      "clause": "Table 5 / §4.2.5",
+      "property": "license"
+    },
+    {
+      "id": "origin",
+      "label": "Component Origin",
+      "clause": "Table 5 / §4.2.6",
+      "property": "origin"
+    },
+    {
+      "id": "dependencies",
+      "label": "Component Dependencies",
+      "clause": "Table 5 / §4.2.7",
+      "property": "dependencies"
+    },
+    {
+      "id": "vulnerabilities",
+      "label": "Vulnerabilities",
+      "clause": "Table 5 / §4.2.8",
+      "property": "vulnerabilities"
+    },
+    {
+      "id": "patchStatus",
+      "label": "Patch Status",
+      "clause": "Table 5 / §4.2.9",
+      "property": "patchStatus"
+    },
+    {
+      "id": "releaseDate",
+      "label": "Release Date",
+      "clause": "Table 5 / §4.2.10",
+      "property": "releaseDate"
+    },
+    {
+      "id": "eolDate",
+      "label": "End-of-Life (EOL) Date",
+      "clause": "Table 5 / §4.2.11",
+      "property": "eolDate"
+    },
+    {
+      "id": "criticality",
+      "label": "Criticality",
+      "clause": "Table 5 / §4.2.12",
+      "property": "criticality"
+    },
+    {
+      "id": "usageRestrictions",
+      "label": "Usage Restrictions",
+      "clause": "Table 5 / §4.2.13",
+      "property": "usageRestrictions"
+    },
+    {
+      "id": "checksums",
+      "label": "Checksums or Hashes",
+      "clause": "Table 5 / §4.2.14",
+      "property": "checksums"
+    },
+    {
+      "id": "comments",
+      "label": "Comments or Notes",
+      "clause": "Table 5 / §4.2.15",
+      "property": "comments"
+    },
+    {
+      "id": "authorOfData",
+      "label": "Author of SBOM Data",
+      "clause": "Table 5 / §4.2.16",
+      "property": "authorOfData"
+    },
+    {
+      "id": "timestamp",
+      "label": "Timestamp",
+      "clause": "Table 5 / §4.2.17",
+      "native": "metadata.timestamp"
+    },
+    {
+      "id": "executable",
+      "label": "Executable Property",
+      "clause": "Table 5 / §4.2.18",
+      "property": "executable"
+    },
+    {
+      "id": "archive",
+      "label": "Archive Property",
+      "clause": "Table 5 / §4.2.19",
+      "property": "archive"
+    },
+    {
+      "id": "structured",
+      "label": "Structured Property",
+      "clause": "Table 5 / §4.2.20",
+      "property": "structured"
+    },
+    {
+      "id": "uniqueIdentifier",
+      "label": "Unique Identifier",
+      "clause": "Table 5 / §4.2.21, Table 3",
+      "property": "uniqueIdentifier"
+    }
+  ],
+  "cryptoAssetElements": {
+    "algorithm": [
+      {
+        "id": "name",
+        "label": "Name",
+        "clause": "Table 9",
+        "native": "component.name"
+      },
+      {
+        "id": "assetType",
+        "label": "Asset Type",
+        "clause": "Table 9",
+        "native": "cryptoProperties.assetType"
+      },
+      {
+        "id": "primitive",
+        "label": "Primitive",
+        "clause": "Table 9",
+        "native": "cryptoProperties.algorithmProperties.primitive"
+      },
+      {
+        "id": "mode",
+        "label": "Mode",
+        "clause": "Table 9",
+        "property": "mode"
+      },
+      {
+        "id": "cryptoFunctions",
+        "label": "Crypto Functions",
+        "clause": "Table 9",
+        "property": "cryptoFunctions"
+      },
+      {
+        "id": "classicalSecurityLevel",
+        "label": "Classical security level",
+        "clause": "Table 9",
+        "native": "cryptoProperties.algorithmProperties.classicalSecurityLevel",
+        "required": false
+      },
+      {
+        "id": "oid",
+        "label": "OID",
+        "clause": "Table 9",
+        "property": "oid",
+        "propertyName": "cypqcready:oid"
+      },
+      {
+        "id": "list",
+        "label": "List",
+        "clause": "Table 9",
+        "note": "the CBOM itself is the algorithm list"
+      }
+    ],
+    "key": [
+      {
+        "id": "name",
+        "label": "Name",
+        "clause": "Table 9",
+        "native": "component.name"
+      },
+      {
+        "id": "assetType",
+        "label": "Asset Type",
+        "clause": "Table 9",
+        "native": "cryptoProperties.assetType"
+      },
+      {
+        "id": "id",
+        "label": "id",
+        "clause": "Table 9",
+        "property": "keyId",
+        "propertyName": "cypqcready:certin:keyId"
+      },
+      {
+        "id": "state",
+        "label": "state",
+        "clause": "Table 9",
+        "property": "keyState",
+        "propertyName": "cypqcready:certin:keyState"
+      },
+      {
+        "id": "size",
+        "label": "size",
+        "clause": "Table 9",
+        "native": "cryptoProperties.relatedCryptoMaterialProperties.size",
+        "required": false
+      },
+      {
+        "id": "creationDate",
+        "label": "Creation Date",
+        "clause": "Table 9",
+        "property": "keyCreationDate",
+        "propertyName": "cypqcready:certin:keyCreationDate"
+      },
+      {
+        "id": "activationDate",
+        "label": "Activation Date",
+        "clause": "Table 9",
+        "property": "keyActivationDate",
+        "propertyName": "cypqcready:certin:keyActivationDate"
+      }
+    ],
+    "protocol": [
+      {
+        "id": "name",
+        "label": "Name",
+        "clause": "Table 9",
+        "native": "component.name"
+      },
+      {
+        "id": "assetType",
+        "label": "Asset Type",
+        "clause": "Table 9",
+        "native": "cryptoProperties.assetType"
+      },
+      {
+        "id": "version",
+        "label": "Version",
+        "clause": "Table 9",
+        "property": "protocolVersions",
+        "propertyName": "cypqcready:certin:protocolVersions"
+      },
+      {
+        "id": "cipherSuites",
+        "label": "Cipher Suites",
+        "clause": "Table 9",
+        "property": "cipherSuites"
+      },
+      {
+        "id": "oid",
+        "label": "OID",
+        "clause": "Table 9",
+        "property": "protocolOid",
+        "propertyName": "cypqcready:certin:protocolOid"
+      }
+    ],
+    "certificate": [
+      {
+        "id": "name",
+        "label": "Name",
+        "clause": "Table 9",
+        "native": "component.name"
+      },
+      {
+        "id": "assetType",
+        "label": "Asset Type",
+        "clause": "Table 9",
+        "native": "cryptoProperties.assetType"
+      },
+      {
+        "id": "subjectName",
+        "label": "Subject Name",
+        "clause": "Table 9",
+        "native": "cryptoProperties.certificateProperties.subjectName"
+      },
+      {
+        "id": "issuerName",
+        "label": "Issuer Name",
+        "clause": "Table 9",
+        "native": "cryptoProperties.certificateProperties.issuerName"
+      },
+      {
+        "id": "notValidBefore",
+        "label": "Not Valid Before",
+        "clause": "Table 9",
+        "native": "cryptoProperties.certificateProperties.notValidBefore"
+      },
+      {
+        "id": "notValidAfter",
+        "label": "Not Valid After",
+        "clause": "Table 9",
+        "native": "cryptoProperties.certificateProperties.notValidAfter"
+      },
+      {
+        "id": "signatureAlgorithm",
+        "label": "Signature Algorithm Reference",
+        "clause": "Table 9",
+        "property": "signatureAlgorithm"
+      },
+      {
+        "id": "subjectPublicKey",
+        "label": "Subject Public Key Reference",
+        "clause": "Table 9",
+        "property": "subjectPublicKey"
+      },
+      {
+        "id": "certificateFormat",
+        "label": "Certificate Format",
+        "clause": "Table 9",
+        "native": "cryptoProperties.certificateProperties.certificateFormat"
+      },
+      {
+        "id": "certificateExtension",
+        "label": "Certificate Extension",
+        "clause": "Table 9",
+        "property": "certificateExtension"
+      }
+    ]
+  },
+  "qbomElements": [
+    {
+      "id": "modelName",
+      "label": "Model Name",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "version",
+      "label": "Version",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "vendorOrigin",
+      "label": "Vendor & Origin Information",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "license",
+      "label": "License Information",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "cryptographicAsset",
+      "label": "Cryptographic Asset",
+      "clause": "Table 8 / Table 9",
+      "source": "auto (CBOM asset list)"
+    },
+    {
+      "id": "communicationProtocol",
+      "label": "Communication Protocol",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "hardware",
+      "label": "Hardware",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "softwareDependencies",
+      "label": "Software Dependencies",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "environmentalImpact",
+      "label": "Environmental Impact",
+      "clause": "Table 8",
+      "source": "operator (qbom-meta)"
+    },
+    {
+      "id": "vulnerabilities",
+      "label": "Vulnerabilities",
+      "clause": "Table 8",
+      "source": "auto (vulndb)"
+    },
+    {
+      "id": "attestations",
+      "label": "Attestations",
+      "clause": "Table 8",
+      "source": "auto (signature/digest)"
+    }
+  ],
+  "clauses": {
+    "formats": "7.1.5 / 8.4.1.5",
+    "sbomDataFields": "7.1.4 / §4.2 / Table 5",
+    "uniqueIdentifier": "§3.3.2.2 / Table 3",
+    "sbomLevels": "§3.1",
+    "sbomClassification": "§3.2",
+    "vex": "§6 / 7.1.6 / 8.4.1.6",
+    "vulnIntegration": "7.1.7 / 8.4.1.7",
+    "qbomMinimumElements": "§8.3 / Table 8",
+    "cbomMinimumElements": "§8.3 / Table 9",
+    "implementVsUse": "8.4.2.4",
+    "attestations": "5.3.3.2 / §5.4 / Table 8",
+    "periodicReview": "8.4.2.8",
+    "licenseManagement": "§3.4",
+    "everyInstance": "7.2.16",
+    "aibom": "Chapter 9 (out of product scope - see docs/cert-in-compliance-plan.md)",
+    "hbom": "Chapter 10 (out of product scope - see docs/cert-in-compliance-plan.md)"
+  }
+}

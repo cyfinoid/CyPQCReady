@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import pathlib
+
 from .util import truncate
 
 _CLASS_LABEL = {
@@ -13,6 +16,72 @@ _CLASS_LABEL = {
     "classical-broken": "Classically broken/deprecated",
     "material": "Key material / certificates",
 }
+
+
+def _certin_section(inventory: dict) -> list[str]:
+    """CERT-In v2.0 conformance summary (clauses per data/certin-map.json)."""
+    lines: list[str] = []
+    meta = inventory.get("meta") or {}
+    org = meta.get("org") or {}
+    bom = meta.get("bom") or {}
+
+    cmap_path = pathlib.Path(__file__).resolve().parent / "data" / \
+        "certin-map.json"
+    try:
+        cmap = json.loads(cmap_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        cmap = None
+
+    lines.append("## CERT-In conformance (v2.0, 09.07.2025)")
+    lines.append("")
+    lines.append(f"Formats (7.1.5 / 8.4.1.5): CycloneDX (`--format cbom`) and "
+                 f"SPDX (`--format spdx`). VEX (§6 / 7.1.6) emission is "
+                 f"planned (plan Phase 2); the migration-roadmap statuses "
+                 f"below already correspond to the four VEX states "
+                 f"(*not affected / affected / fixed / under "
+                 f"investigation*).")
+    lines.append("")
+    supplier = (org.get("supplier") or {}).get("name")
+    author = (org.get("author") or {}).get("name")
+    ns = org.get("namespace") or supplier
+    supplier_disp = supplier or "not set — add a cypqcready.json or pass --supplier"
+    author_disp = author or "not set — pass --author"
+    ns_disp = ns or "not set — pass --namespace"
+    level_disp = bom.get("level") or "not set — pass --bom-level"
+    class_disp = bom.get("class") or "analyzed (default)"
+    lines.append("| §4.2 organization field | Value |")
+    lines.append("|---|---|")
+    lines.append(f"| Supplier (§4.2.4) | {supplier_disp} |")
+    lines.append(f"| Author of SBOM data (§4.2.16) | {author_disp} |")
+    lines.append(f"| Unique-identifier namespace (Table 3) | {ns_disp} |")
+    lines.append(f"| SBOM level (§3.1) | {level_disp} |")
+    lines.append(f"| SBOM classification (§3.2) | {class_disp} |")
+    lines.append("")
+
+    if cmap:
+        lines.append("### Table 9 crypto-asset element coverage")
+        lines.append("")
+        lines.append("Emitted with every CBOM (`cypqcready:certin:*` "
+                     "properties / native cryptoProperties fields); values "
+                     "static analysis cannot know are recorded as explicit "
+                     "`unknown` (§7.1.4 requires presence, not invention).")
+        lines.append("")
+        for atype, elements in cmap["cryptoAssetElements"].items():
+            ids = ", ".join(e["id"] for e in elements)
+            lines.append(f"- **{atype}**: {ids}")
+        lines.append("")
+        lines.append("### Table 5 data-field emission (§4.2)")
+        lines.append("")
+        fields = ", ".join(f["id"] for f in cmap["sbomDataFields"])
+        lines.append(f"All 21 fields: {fields}")
+        lines.append("")
+    lines.append("Run `cypqcready validate <cbom.json> --profile cert-in` "
+                 "to enforce the minimum-element conformance in CI "
+                 "(exit 1 on missing fields; unique identifiers additionally "
+                 "require supplier/namespace). See "
+                 "docs/cert-in-compliance-plan.md for the clause map.")
+    lines.append("")
+    return lines
 
 
 def emit(inventory: dict) -> str:
@@ -101,6 +170,8 @@ def emit(inventory: dict) -> str:
     for t in inventory.get("timeline", []):
         lines.append(f"- **{t['date']}** — {t['event']}")
     lines.append("")
+
+    lines += _certin_section(inventory)
 
     lines.append("## Methodology & limitations")
     lines.append("")

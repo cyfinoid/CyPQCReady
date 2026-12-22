@@ -135,7 +135,7 @@ class TestValidateFile(unittest.TestCase):
 
     def test_inventory_kind(self):
         import tempfile
-        doc = {"schema": "cypqcready.inventory/1", "readiness": {},
+        doc = {"schema": "cypqcready.inventory/2", "readiness": {},
                "assets": [], "findings": [], "roadmap": []}
         with tempfile.NamedTemporaryFile("w", suffix=".json",
                                          delete=False) as fh:

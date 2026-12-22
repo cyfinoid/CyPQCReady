@@ -24,6 +24,13 @@
     return CQR.KNOWN_SEVERITIES.indexOf(v) !== -1 ? v : (fallback || "low");
   };
 
+  // CERT-In 8.4.2.4 implement-vs-use role; mirror of
+  // semgrep_import.sanitize_role (unknown metadata -> implement).
+  CQR.sanitizeRole = function (value) {
+    var v = String(value == null ? "" : value).toLowerCase();
+    return v === "implement" || v === "use" ? v : "implement";
+  };
+
   CQR.PSEUDO_ASSET_NAMES = {
     "@certificate": "X.509 certificates (PEM)",
     "@private-key": "Private key material",
@@ -295,7 +302,7 @@
 
       var fid = rule.id + "|" + file + "|" + lineNo + "|" +
         CQR.fnv1a32(matchText + note);
-      findings.push({
+      var finding = {
         id: fid,
         ruleId: rule.id,
         severity: sev,
@@ -308,13 +315,40 @@
         note: CQR.truncate(note, 200),
         algorithm: algorithm,
         assetType: extra.assetType || rule.assetType || "algorithm",
+        role: extra.role || rule.role || "implement",
+        cipherSuite: extra.cipherSuite || null,
         recommendation: rule.recommendation,
         phase: rule.phase != null ? rule.phase : 2,
         ref: rule.ref || "",
         engine: "builtin",
-      });
+      };
+      // Table 9 protocol Version: analyzers emit the canonical list;
+      // legacy-TLS findings scan the *whole line* so multi-token
+      // directives keep every version, not just the first regex hit.
+      var tlsVersions = extra.tlsVersions;
+      if (rule.id === "CQR-TLS-LEGACY") tlsVersions = CQR.tlsVersionsIn(line);
+      if (tlsVersions && tlsVersions.length) finding.tlsVersions = tlsVersions;
+      findings.push(finding);
     });
     return findings;
+  };
+
+  var TLS_VERSION_CANON = {
+    "sslv2": "SSLv2", "sslv3": "SSLv3",
+    "tlsv1": "TLS 1.0", "tlsv1.0": "TLS 1.0",
+    "tlsv1.1": "TLS 1.1", "tlsv1.2": "TLS 1.2", "tlsv1.3": "TLS 1.3",
+  };
+  var TLS_VERSION_RE = /\b(SSLv[23]|TLSv1(?:\.[0-3])?)\b/gi;
+
+  CQR.tlsVersionsIn = function (text) {
+    var found = {};
+    var m;
+    var re = new RegExp(TLS_VERSION_RE.source, "gi");
+    while ((m = re.exec(String(text || ""))) !== null) {
+      var canon = TLS_VERSION_CANON[m[1].toLowerCase()];
+      if (canon) found[canon] = true;
+    }
+    return Object.keys(found).sort();
   };
 
   Engine.prototype.scanText = function (file, text, kind) {
@@ -338,7 +372,22 @@
         }
       }
     }
+    this._attachMaterial(text, findings);
     return findings;
+  };
+
+  Engine.prototype._attachMaterial = function (text, findings) {
+    // Mirror of engine.py _attach_material: CERT-In Table 9 material
+    // fields; unparseable blocks stay untouched.
+    findings.forEach(function (f) {
+      if (f.ruleId === "CQR-CERTIFICATE") {
+        var cert = CQR.certFieldsForLine(text, f.line);
+        if (cert) f.cert = cert;
+      } else if (f.ruleId === "CQR-PRIVATE-KEY") {
+        var key = CQR.keyFieldsForLine(text, f.line);
+        if (key) f.key = key;
+      }
+    });
   };
 
   Engine.prototype.scanFiles = function (files) {
@@ -404,12 +453,41 @@
       if (!g) {
         g = groups[key] = {
           id: key, occurrences: 0, filesMap: {}, maxSeverity: "info",
-          findingIds: [],
+          findingIds: [], roles: {}, versions: {}, suites: {},
         };
       }
       g.occurrences++;
       g.filesMap[f.file] = true;
       g.findingIds.push(f.id);
+      if (f.role) g.roles[f.role] = true;
+      (f.tlsVersions || []).forEach(function (v) { g.versions[v] = true; });
+      // Table 9 protocols: cipher suites belong to the protocol asset,
+      // even when the finding itself groups by algorithm. A finding that
+      // already groups into @tls-config (NULL suites) is counted once
+      // via its own group; others contribute one protocol-config
+      // occurrence each.
+      if (f.cipherSuite) {
+        g.suites[f.cipherSuite] = true;
+        if (key !== "@tls-config") {
+          var tg = groups["@tls-config"];
+          if (!tg) {
+            tg = groups["@tls-config"] = {
+              id: "@tls-config", occurrences: 0, filesMap: {},
+              maxSeverity: "info", findingIds: [], roles: {}, versions: {},
+              suites: {},
+            };
+          }
+          tg.suites[f.cipherSuite] = true;
+          tg.occurrences++;
+          tg.filesMap[f.file] = true;
+          if ((CQR.SEVERITY_ORDER[f.severity] || 0) >
+              (CQR.SEVERITY_ORDER[tg.maxSeverity] || 0)) {
+            tg.maxSeverity = f.severity;
+          }
+        }
+      }
+      if (f.cert && !g.cert) g.cert = f.cert;
+      if (f.key && !g.key) g.key = f.key;
       if ((CQR.SEVERITY_ORDER[f.severity] || 0) >
           (CQR.SEVERITY_ORDER[g.maxSeverity] || 0)) {
         g.maxSeverity = f.severity;
@@ -428,11 +506,13 @@
         occurrences: g.occurrences,
         files: Object.keys(g.filesMap).sort(),
         findingIds: g.findingIds,
+        roles: Object.keys(g.roles).sort(),
       };
       if (entry) {
         asset.algorithm = {
           primitive: entry.primitive,
           family: entry.family || null,
+          mode: entry.mode || null,
           oid: entry.oid || null,
           calId: entry.calId || null,
           classicalBits: entry.classicalBits != null ? entry.classicalBits : null,
@@ -442,6 +522,31 @@
           replacement: entry.replacement || null,
           pqc: !!entry.pqc,
           hybrid: !!entry.hybrid,
+        };
+      }
+      if (g.cert) {
+        asset.cert = g.cert;
+        var extMap = {};
+        findings.forEach(function (f) {
+          if (g.findingIds.indexOf(f.id) !== -1) {
+            // Mirror Path.suffix semantics: no leading-dot or trailing-dot
+            // suffix, else the last ".ext" lowercased.
+            var name = f.file.split("/").pop();
+            var ext = "none";
+            var dot = name.lastIndexOf(".");
+            if (dot > 0 && dot < name.length - 1) {
+              ext = name.slice(dot).toLowerCase();
+            }
+            extMap[ext] = true;
+          }
+        });
+        asset.certExts = Object.keys(extMap).sort();
+      }
+      if (g.key) asset.key = g.key;
+      if (key === "@tls-config") {
+        asset.protocol = {
+          versions: Object.keys(g.versions).sort(),
+          cipherSuites: Object.keys(g.suites).sort(),
         };
       }
       assets.push(asset);
@@ -540,7 +645,8 @@
     });
   };
 
-  Engine.prototype.buildInventory = function (findings, stats, nowIso) {
+  Engine.prototype.buildInventory = function (findings, stats, nowIso,
+                                              org, bom) {
     var sorted = CQR.sortFindings(findings);
     var assets = this.buildAssets(sorted);
     var readiness = this.buildReadiness(sorted, stats);
@@ -552,7 +658,7 @@
     return {
       tool: "cypqcready",
       toolVersion: "0.1.0",
-      schema: "cypqcready.inventory/1",
+      schema: "cypqcready.inventory/2",
       generated: nowIso,
       meta: {
         target: (stats && stats.target) || "",
@@ -562,6 +668,8 @@
         bytes: (stats && stats.bytes) || 0,
         skippedExts: skippedSorted,
         excludes: (stats && stats.excludes) || [],
+        org: org || {},
+        bom: bom || {},
       },
       readiness: readiness,
       assets: assets,
@@ -588,14 +696,627 @@
     "not-nist": "not a NIST standard",
   };
 
+  // ----------------------------------------------------- CERT-In tables
+  // Mirror of cli/cypqcready/certin.py (CERT-In v2.0 Tables 5/9, §4.2).
+
+  var CERTIN_UNKNOWN = "unknown";
+  var CERTIN_EOL_BY_STATUS = {
+    "approved": "unknown",
+    "approved-note": "unknown",
+    "deprecated-2030": "2035-12-31",
+    "disallowed-2030": "2030-12-31",
+    "deprecated": "overdue",
+    "disallowed": "overdue",
+    "broken": "immediate",
+    "pending": "unknown",
+    "not-nist": "unknown",
+  };
+  var CERTIN_CRITICALITY = {
+    "critical": "critical", "high": "high",
+    "medium": "medium", "low": "low", "info": "low",
+  };
+  var CERTIN_FUNCTIONS = {
+    "hash": ["digest"],
+    "mac": ["mac"],
+    "block-cipher": ["encryption", "decryption"],
+    "stream-cipher": ["encryption", "decryption"],
+    "ae": ["encryption", "decryption", "authentication-tag-generation"],
+    "signature": ["signing", "verification"],
+    "pke": ["encryption", "decryption"],
+    "kem": ["key-encapsulation", "key-decapsulation"],
+    "key-agree": ["key-agreement"],
+    "kdf": ["key-derivation"],
+    "drbg": ["random-generation"],
+    "combiner": ["combining"],
+  };
+  var CERTIN_MODE_TOKEN = {
+    "GCM": "gcm", "CBC": "cbc", "CCM": "ccm", "CCM8": "ccm",
+    "ECB": "ecb", "CTR": "ctr", "CFB": "cfb", "OFB": "ofb",
+    "POLY1305": "aead",
+  };
+  var CERTIN_MODE_RE = /-(GCM|CBC|CCM8|CCM|ECB|CTR|CFB|OFB|POLY1305)$/;
+  var CERTIN_RESTRICTIONS = {
+    "deprecated-2030": "deprecated after 2030; disallowed after 2035 (IR 8547)",
+    "disallowed-2030": "disallowed after 2030 (IR 8547)",
+    "deprecated": "deprecated by NIST - do not use in new designs",
+    "disallowed": "disallowed by NIST",
+    "broken": "classically broken - remove immediately",
+  };
+  var CERTIN_LIFECYCLE = {
+    "design": "design", "source": "pre-build", "build": "build",
+    "analyzed": "post-build", "deployed": "operations",
+    "runtime": "operations",
+  };
+  var CERTIN_SIG_ALG_ASSET = {
+    "md5WithRSAEncryption": "MD5",
+    "sha1WithRSAEncryption": "SHA-1",
+    "sha256WithRSAEncryption": "SHA-256",
+    "sha384WithRSAEncryption": "SHA-384",
+    "sha512WithRSAEncryption": "SHA-512",
+  };
+
+  CQR.certinModeForId = function (algorithmId, mode) {
+    if (mode) return mode;
+    var m = CERTIN_MODE_RE.exec(algorithmId || "");
+    if (!m) return null;
+    return CERTIN_MODE_TOKEN[m[1]] || null;
+  };
+  CQR.certinCryptoFunctions = function (primitive) {
+    var fns = CERTIN_FUNCTIONS[primitive || ""] || [];
+    return fns.length ? fns.slice() : [CERTIN_UNKNOWN];
+  };
+  CQR.certinEolDate = function (status) {
+    return CERTIN_EOL_BY_STATUS[status || ""] || CERTIN_UNKNOWN;
+  };
+  CQR.certinCriticality = function (severity) {
+    return CERTIN_CRITICALITY[severity || "info"] || "low";
+  };
+  CQR.certinPatchStatus = function (replacement) {
+    return replacement ? "update-available" : "none-known";
+  };
+  CQR.certinUsageRestriction = function (status) {
+    return CERTIN_RESTRICTIONS[status || ""] || CERTIN_UNKNOWN;
+  };
+  CQR.certinSplitIdVersion = function (algorithmId) {
+    var id = algorithmId || "";
+    var idx = id.lastIndexOf("-");
+    if (idx !== -1 && /^\d+$/.test(id.slice(idx + 1))) {
+      return [id.slice(0, idx), id.slice(idx + 1)];
+    }
+    return [id, null];
+  };
+  CQR.certinEnc = function (text) {
+    // encodeURIComponent parity with certin.py _enc (same safe set).
+    return encodeURIComponent(String(text == null ? "" : text).trim());
+  };
+  CQR.certinPurl = function (namespace, name, version, qualifiers) {
+    var ns = String(namespace || CERTIN_UNKNOWN).trim().replace(/\s+/g, "");
+    var pkg = String(name || CERTIN_UNKNOWN).trim().replace(/\s+/g, "");
+    var purl = "pkg:supplier/" + CQR.certinEnc(ns) + "/" + CQR.certinEnc(pkg);
+    if (version) purl += "@" + CQR.certinEnc(version);
+    var keys = Object.keys(qualifiers || {}).filter(function (k) {
+      return qualifiers[k];
+    }).sort();
+    if (keys.length) {
+      purl += "?" + keys.map(function (k) {
+        return CQR.certinEnc(k) + "=" + CQR.certinEnc(String(qualifiers[k]));
+      }).join("&");
+    }
+    return purl;
+  };
+  CQR.certinProperties = function (asset, org) {
+    org = org || {};
+    var entry = asset.algorithm || {};
+    var supplier = org.supplier || {};
+    var author = org.author || {};
+    var status = entry.status;
+    var props = [
+      { name: "cypqcready:certin:supplier",
+        value: (supplier && supplier.name) || CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:license", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:origin", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:dependencies", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:vulnerabilities", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:patchStatus",
+        value: CQR.certinPatchStatus(entry.replacement) },
+      { name: "cypqcready:certin:releaseDate", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:eolDate",
+        value: CQR.certinEolDate(status) },
+      { name: "cypqcready:certin:criticality",
+        value: CQR.certinCriticality(asset.severity) },
+      { name: "cypqcready:certin:usageRestrictions",
+        value: CQR.certinUsageRestriction(status) },
+      { name: "cypqcready:certin:checksums", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:comments", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:authorOfData",
+        value: (author && author.name) || CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:executable", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:archive", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:structured", value: CERTIN_UNKNOWN },
+    ];
+    var roles = (asset.roles || []).slice().sort();
+    if (roles.length) {
+      props.push({ name: "cypqcready:certin:role", value: roles.join(",") });
+    }
+    var ns = org.namespace || (supplier && supplier.name);
+    if (ns) {
+      var nv = CQR.certinSplitIdVersion(asset.id);
+      props.push({ name: "cypqcready:certin:uniqueIdentifier",
+        value: CQR.certinPurl(ns, nv[0], nv[1], {
+          classification: asset.classification,
+          oid: entry.oid,
+        }) });
+    }
+    return props;
+  };
+
+  // ------------------------------------------------------- asn1min mirror
+  // Mirror of cli/cypqcready/asn1min.py — hand-rolled DER walk over PEM
+  // CERTIFICATE / private-key blocks, used to fill CERT-In Table 9
+  // certificate and key elements. Fails closed: anything unparseable
+  // returns null and the emitters omit (never fabricate) the fields.
+
+  // (JS regex has no DOTALL-on-group trick like Python's; pemBlocks scans
+  // with a global regex below instead.)
+
+  function pemBlocks(text) {
+    var out = [];
+    var re = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g;
+    var m;
+    while ((m = re.exec(String(text))) !== null) {
+      var body = m[2].replace(/\s+/g, "");
+      if (body) out.push({ label: m[1], body: body, start: m.index, end: m.index + m[0].length });
+    }
+    return out;
+  }
+
+  function b64Bytes(body) {
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0) {
+      return null;
+    }
+    try {
+      var bin = atob(body);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var TAG_INTEGER = 0x02, TAG_BIT_STRING = 0x03, TAG_OCTET_STRING = 0x04,
+    TAG_OID = 0x06, TAG_UTF8 = 0x0c, TAG_PRINTABLE = 0x13, TAG_IA5 = 0x16,
+    TAG_UTC = 0x17, TAG_GENERALIZED = 0x18, TAG_SEQUENCE = 0x30, TAG_SET = 0x31;
+  var STRING_TAGS = [TAG_UTF8, TAG_PRINTABLE, TAG_IA5, TAG_UTC, TAG_GENERALIZED];
+
+  function readTlv(data, offset) {
+    if (offset + 2 > data.length) throw new Error("truncated TLV header");
+    var tag = data[offset];
+    var first = data[offset + 1];
+    var pos = offset + 2;
+    var length;
+    if (first & 0x80) {
+      var n = first & 0x7f;
+      if (n === 0 || n > 4 || pos + n > data.length) {
+        throw new Error("unsupported DER length");
+      }
+      length = 0;
+      for (var i = 0; i < n; i++) length = length * 256 + data[pos + i];
+      pos += n;
+    } else {
+      length = first;
+    }
+    var end = pos + length;
+    if (end > data.length) throw new Error("truncated TLV content");
+    return [tag, data.slice(pos, end), end];
+  }
+
+  function iterSequence(content) {
+    var out = [];
+    var pos = 0;
+    while (pos < content.length) {
+      var tlv = readTlv(content, pos);
+      out.push([tlv[0], tlv[1]]);
+      pos = tlv[2];
+    }
+    return out;
+  }
+
+  function decodeOid(content) {
+    if (!content.length) throw new Error("empty OID");
+    var first = content[0];
+    var arcs = first < 80 ? [Math.floor(first / 40), first % 40]
+      : [2, first - 80];
+    var value = 0, seen = false;
+    for (var i = 1; i < content.length; i++) {
+      value = (value << 7) | (content[i] & 0x7f);
+      seen = true;
+      if (!(content[i] & 0x80)) { arcs.push(value); value = 0; seen = false; }
+    }
+    if (seen) throw new Error("truncated OID arc");
+    return arcs.join(".");
+  }
+
+  var OID_NAMES = {
+    "1.2.840.113549.1.1.1": "rsaEncryption",
+    "1.2.840.113549.1.1.4": "md5WithRSAEncryption",
+    "1.2.840.113549.1.1.5": "sha1WithRSAEncryption",
+    "1.2.840.113549.1.1.11": "sha256WithRSAEncryption",
+    "1.2.840.113549.1.1.12": "sha384WithRSAEncryption",
+    "1.2.840.113549.1.1.13": "sha512WithRSAEncryption",
+    "1.2.840.113549.1.1.10": "rsassaPss",
+    "1.2.840.10045.2.1": "id-ecPublicKey",
+    "1.2.840.10045.4.3.2": "ecdsa-with-SHA256",
+    "1.2.840.10045.4.3.3": "ecdsa-with-SHA384",
+    "1.2.840.10045.4.3.4": "ecdsa-with-SHA512",
+    "1.3.101.112": "Ed25519",
+    "1.3.101.113": "Ed448",
+    "1.2.840.10045.3.1.7": "P-256",
+    "1.3.132.0.34": "P-384",
+    "1.3.132.0.35": "P-521",
+    "1.3.132.0.10": "secp256k1",
+  };
+  var DN_NAMES = {
+    "2.5.4.3": "CN", "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST",
+    "2.5.4.10": "O", "2.5.4.11": "OU", "2.5.4.12": "title",
+    "1.2.840.113549.1.9.1": "emailAddress",
+  };
+  var EC_BITS = { "P-256": 256, "secp256k1": 256, "P-384": 384, "P-521": 521 };
+
+  function oidName(oid) { return OID_NAMES[oid] || oid; }
+
+  function decodeString(tag, content) {
+    // Mirror of asn1min._decode_string: UTF-8 for UTF8String, latin-1
+    // for the rest (with the same replace-on-failure fallback).
+    var s = "";
+    for (var i = 0; i < content.length; i++) s += String.fromCharCode(content[i]);
+    if (tag === TAG_UTF8) {
+      try {
+        return decodeURIComponent(escape(s));
+      } catch (e) {
+        return s;
+      }
+    }
+    return s;
+  }
+
+  function decodeTime(tag, content) {
+    var text = "";
+    for (var i = 0; i < content.length; i++) {
+      text += String.fromCharCode(content[i]);
+    }
+    var m = /^(\d+)/.exec(text);
+    if (!m) throw new Error("malformed time");
+    var year, rest;
+    if (tag === TAG_UTC) {
+      var yy = m[1];
+      var y2 = parseInt(yy.slice(0, 2), 10);
+      year = y2 + (y2 < 50 ? 2000 : 1900);
+      rest = yy.slice(2);
+    } else if (tag === TAG_GENERALIZED) {
+      year = parseInt(m[1].slice(0, 4), 10);
+      rest = m[1].slice(4);
+    } else {
+      throw new Error("not a time tag");
+    }
+    if (rest.length < 10) throw new Error("short time body");
+    var month = parseInt(rest.slice(0, 2), 10),
+      day = parseInt(rest.slice(2, 4), 10),
+      hour = parseInt(rest.slice(4, 6), 10),
+      minute = parseInt(rest.slice(6, 8), 10),
+      seconds = parseInt(rest.slice(8, 10), 10);
+    if (!(month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour <= 24 &&
+        minute <= 59 && seconds <= 60)) {
+      throw new Error("time out of range");
+    }
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return year + "-" + pad(month) + "-" + pad(day) + "T" + pad(hour) + ":" +
+      pad(minute) + ":" + pad(seconds) + "Z";
+  }
+
+  function dnName(content) {
+    var seqs = iterSequence(content);
+    for (var i = 0; i < seqs.length; i++) {
+      if (seqs[i][0] !== TAG_SEQUENCE) continue;
+      var parts = iterSequence(seqs[i][1]);
+      if (parts.length === 2 && parts[0][0] === TAG_OID) {
+        var oid = decodeOid(parts[0][1]);
+        var label = DN_NAMES[oid] || oid;
+        var value = STRING_TAGS.indexOf(parts[1][0]) !== -1
+          ? decodeString(parts[1][0], parts[1][1]) : "<binary>";
+        return label + "=" + value;
+      }
+    }
+    throw new Error("malformed RDN");
+  }
+
+  function dn(content) {
+    var rdns = [];
+    iterSequence(content).forEach(function (pair) {
+      if (pair[0] === TAG_SET) rdns.push(dnName(pair[1]));
+    });
+    if (!rdns.length) throw new Error("empty name");
+    return rdns.join(", ");
+  }
+
+  function rsaBits(bitstring) {
+    var body = bitstring.length && bitstring[0] === 0
+      ? bitstring.slice(1) : bitstring;
+    var tlv = readTlv(body, 0);
+    if (tlv[0] !== TAG_SEQUENCE) throw new Error("RSAPublicKey must be a SEQUENCE");
+    var ints = iterSequence(tlv[1]).filter(function (p) {
+      return p[0] === TAG_INTEGER;
+    });
+    if (!ints.length) throw new Error("RSAPublicKey without modulus");
+    var modulus = ints[0][1];
+    while (modulus.length && modulus[0] === 0) modulus = modulus.slice(1);
+    if (!modulus.length) throw new Error("zero modulus");
+    return (modulus.length - 1) * 8 + bitLength(modulus[0]);
+  }
+
+  function bitLength(b) {
+    var n = 0;
+    while (b) { n++; b >>= 1; }
+    return n;
+  }
+
+  function spki(content) {
+    var parts = iterSequence(content);
+    if (parts.length !== 2 || parts[0][0] !== TAG_SEQUENCE) {
+      throw new Error("malformed SPKI");
+    }
+    var algParts = iterSequence(parts[0][1]);
+    if (!algParts.length || algParts[0][0] !== TAG_OID) {
+      throw new Error("SPKI without algorithm OID");
+    }
+    var algOid = decodeOid(algParts[0][1]);
+    var alg = oidName(algOid);
+    if (algOid === "1.2.840.113549.1.1.1") {
+      return { algorithm: alg, keyBits: rsaBits(parts[1][1]) };
+    }
+    if (algOid === "1.2.840.10045.2.1") {
+      if (algParts.length > 1 && algParts[1][0] === TAG_OID) {
+        var curve = oidName(decodeOid(algParts[1][1]));
+        return { algorithm: curve, keyBits: EC_BITS[curve] || null };
+      }
+      return { algorithm: alg, keyBits: null };
+    }
+    if (alg === "Ed25519" || alg === "Ed448") {
+      return { algorithm: alg, keyBits: alg === "Ed25519" ? 256 : 448 };
+    }
+    return { algorithm: alg, keyBits: null };
+  }
+
+  function parseTbs(tbs) {
+    var fields = iterSequence(tbs);
+    var out = {};
+    var idx = 0;
+    if (fields.length && fields[idx][0] === 0xa0) idx++;
+    if (idx < fields.length && fields[idx][0] === TAG_INTEGER) idx++;
+    if (idx < fields.length && fields[idx][0] === TAG_SEQUENCE) {
+      var sigParts = iterSequence(fields[idx][1]);
+      if (sigParts.length && sigParts[0][0] === TAG_OID) {
+        var sigOid = decodeOid(sigParts[0][1]);
+        out.signatureAlgorithm = oidName(sigOid);
+        out.signatureAlgorithmOid = sigOid;
+      }
+      idx++;
+    }
+    if (idx < fields.length && fields[idx][0] === TAG_SEQUENCE) {
+      out.issuer = dn(fields[idx][1]);
+      idx++;
+    }
+    if (idx < fields.length && fields[idx][0] === TAG_SEQUENCE) {
+      var times = iterSequence(fields[idx][1]);
+      if (times.length === 2) {
+        out.notValidBefore = decodeTime(times[0][0], times[0][1]);
+        out.notValidAfter = decodeTime(times[1][0], times[1][1]);
+      }
+      idx++;
+    }
+    if (idx < fields.length && fields[idx][0] === TAG_SEQUENCE) {
+      out.subject = dn(fields[idx][1]);
+      idx++;
+    }
+    if (idx < fields.length && fields[idx][0] === TAG_SEQUENCE) {
+      var pk = spki(fields[idx][1]);
+      out.algorithm = pk.algorithm;
+      out.keyBits = pk.keyBits;
+    }
+    return out;
+  }
+
+  function parseCertificateDer(data) {
+    try {
+      var tlv = readTlv(data, 0);
+      if (tlv[0] !== TAG_SEQUENCE) return null;
+      var parts = iterSequence(tlv[1]);
+      if (!parts.length || parts[0][0] !== TAG_SEQUENCE) return null;
+      var fields = parseTbs(parts[0][1]);
+      return Object.keys(fields).length ? fields : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function parseCertificatePemText(text) {
+    var blocks = pemBlocks(text);
+    for (var i = 0; i < blocks.length; i++) {
+      if (blocks[i].label !== "CERTIFICATE") continue;
+      var der = b64Bytes(blocks[i].body);
+      if (!der) continue;
+      var fields = parseCertificateDer(der);
+      if (fields) return fields;
+    }
+    return null;
+  }
+
+  function keyBitsFromPkcs1(seq) {
+    var ints = iterSequence(seq).filter(function (p) {
+      return p[0] === TAG_INTEGER;
+    });
+    if (ints.length < 2) throw new Error("PKCS#1 RSA key without modulus");
+    var modulus = ints[1][1];
+    while (modulus.length && modulus[0] === 0) modulus = modulus.slice(1);
+    if (!modulus.length) throw new Error("zero modulus");
+    return { algorithm: "rsaEncryption",
+      keyBits: (modulus.length - 1) * 8 + bitLength(modulus[0]) };
+  }
+
+  function keyBitsFromEc(seq) {
+    var curve = null;
+    iterSequence(seq).forEach(function (pair) {
+      if (pair[0] === 0xa0) {
+        try {
+          var tlv = readTlv(pair[1], 0);
+          if (tlv[0] === TAG_OID) curve = oidName(decodeOid(tlv[1]));
+        } catch (e) { /* fall through */ }
+      }
+    });
+    return { algorithm: curve || "id-ecPublicKey",
+      keyBits: curve ? (EC_BITS[curve] || null) : null };
+  }
+
+  function parsePrivateKeyPem(text) {
+    var blocks = pemBlocks(text);
+    for (var i = 0; i < blocks.length; i++) {
+      var label = blocks[i].label;
+      if (label.indexOf("ENCRYPTED") !== -1) return { encrypted: true };
+      var der = b64Bytes(blocks[i].body);
+      if (!der) continue;
+      try {
+        if (label === "PRIVATE KEY") {
+          var tlv = readTlv(der, 0);
+          if (tlv[0] !== TAG_SEQUENCE) continue;
+          var parts = iterSequence(tlv[1]);
+          if (parts.length < 3 || parts[0][0] !== TAG_INTEGER ||
+              parts[1][0] !== TAG_SEQUENCE) continue;
+          var algParts = iterSequence(parts[1][1]);
+          if (!algParts.length || algParts[0][0] !== TAG_OID) continue;
+          var algOid = decodeOid(algParts[0][1]);
+          if (algOid === "1.2.840.113549.1.1.1") {
+            var inner = readTlv(parts[2][1], 0);
+            if (inner[0] !== TAG_SEQUENCE) continue;
+            var out = keyBitsFromPkcs1(inner[1]);
+            out.encrypted = false;
+            return out;
+          }
+          if (algOid === "1.2.840.10045.2.1") {
+            var curve = null;
+            if (algParts.length > 1 && algParts[1][0] === TAG_OID) {
+              curve = oidName(decodeOid(algParts[1][1]));
+            }
+            if (curve) {
+              return { algorithm: curve, keyBits: EC_BITS[curve] || null,
+                encrypted: false };
+            }
+            var inner2 = readTlv(parts[2][1], 0);
+            if (inner2[0] !== TAG_SEQUENCE) continue;
+            var out2 = keyBitsFromEc(inner2[1]);
+            out2.encrypted = false;
+            return out2;
+          }
+          return { algorithm: oidName(algOid), keyBits: null, encrypted: false };
+        }
+        if (label === "RSA PRIVATE KEY") {
+          var tlv3 = readTlv(der, 0);
+          if (tlv3[0] !== TAG_SEQUENCE) continue;
+          var out3 = keyBitsFromPkcs1(tlv3[1]);
+          out3.encrypted = false;
+          return out3;
+        }
+        if (label === "EC PRIVATE KEY") {
+          var tlv4 = readTlv(der, 0);
+          if (tlv4[0] !== TAG_SEQUENCE) continue;
+          var out4 = keyBitsFromEc(tlv4[1]);
+          out4.encrypted = false;
+          return out4;
+        }
+      } catch (e) { continue; }
+    }
+    return null;
+  }
+
+  function blockLineSpan(text, start, end) {
+    var firstLine = 1;
+    for (var i = 0; i < start; i++) {
+      if (text.charAt(i) === "\n") firstLine++;
+    }
+    var newlines = 0;
+    for (var j = start; j < end; j++) {
+      if (text.charAt(j) === "\n") newlines++;
+    }
+    return [firstLine, firstLine + newlines];
+  }
+
+  var KEY_LABELS = ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"];
+
+  CQR.certFieldsForLine = function (text, lineNo) {
+    var blocks = pemBlocks(String(text));
+    for (var i = 0; i < blocks.length; i++) {
+      if (blocks[i].label !== "CERTIFICATE") continue;
+      var span = blockLineSpan(text, blocks[i].start, blocks[i].end);
+      if (span[0] <= lineNo && lineNo <= span[1]) {
+        var der = b64Bytes(blocks[i].body);
+        return der ? parseCertificateDer(der) : null;
+      }
+    }
+    return null;
+  };
+
+  CQR.keyFieldsForLine = function (text, lineNo) {
+    var blocks = pemBlocks(String(text));
+    for (var i = 0; i < blocks.length; i++) {
+      var label = blocks[i].label;
+      var span = blockLineSpan(text, blocks[i].start, blocks[i].end);
+      if (!(span[0] <= lineNo && lineNo <= span[1])) continue;
+      if (label.indexOf("ENCRYPTED") !== -1) return { encrypted: true };
+      if (KEY_LABELS.indexOf(label) === -1) continue;
+      var der = b64Bytes(blocks[i].body);
+      if (!der) return null;
+      var block = "-----BEGIN " + label + "-----\n" +
+        String(text).slice(blocks[i].start, blocks[i].end)
+          .replace(/^-----BEGIN [A-Z0-9 ]+-----/, "")
+          .replace(/-----END [A-Z0-9 ]+-----$/, "").replace(/^\n+|\n+$/g, "") +
+        "\n-----END " + label + "-----";
+      return parsePrivateKeyPem(block);
+    }
+    return null;
+  };
+
   CQR.emitCdx = function (inventory, specVersion) {
     specVersion = specVersion || "1.7";
     var is16 = specVersion === "1.6";
-    var targetName = (inventory.meta && inventory.meta.target) || "scan-target";
+    var meta = inventory.meta || {};
+    var org = meta.org || {};
+    var bom = meta.bom || {};
     var content = inventory.findings.map(function (f) {
       return f.ruleId + "|" + f.file + "|" + f.line + "|" + f.match;
     }).join("");
     var serial = CQR.uuidFromHash(CQR.fnv1a32(content));
+    var refByAsset = {};
+    inventory.assets.forEach(function (a) {
+      refByAsset["cqr:crypto:" + CQR.slugify(a.id)] = a.id;
+    });
+
+    function assetDescription(asset) {
+      var entry = asset.algorithm || {};
+      var head = asset.name + " \u2014 " + asset.classification;
+      if (entry.status) {
+        head += " (" + (STATUS_LABEL[entry.status] || entry.status) + ")";
+      }
+      if (entry.classicalBits != null) {
+        head += "; classical security " + entry.classicalBits + " bits";
+      }
+      return CQR.truncate(head, 512);
+    }
+
+    function pubkeyAssetId(alg, bits) {
+      if (alg === "rsaEncryption" && bits) return "RSA-" + bits;
+      if (alg && alg.indexOf("P-") === 0) return "ECDSA-" + alg.slice(2);
+      return null;
+    }
+
     var refs = [];
     var components = inventory.assets.map(function (asset) {
       var ref = "cqr:crypto:" + CQR.slugify(asset.id);
@@ -607,19 +1328,78 @@
       if (entry.nistCategory != null) algProps.nistQuantumSecurityLevel = entry.nistCategory;
       if (!is16 && entry.family) algProps.algorithmFamily = entry.family;
 
+      var extraProps = [];
       var crypto;
       if (asset.id === "@certificate") {
-        crypto = { assetType: "certificate", certificateProperties: { certificateFormat: "X.509" } };
+        var cert = asset.cert || {};
+        var certProps = { certificateFormat: "X.509" };
+        certProps.subjectName = cert.subject || CERTIN_UNKNOWN;
+        certProps.issuerName = cert.issuer || CERTIN_UNKNOWN;
+        certProps.notValidBefore = cert.notValidBefore || CERTIN_UNKNOWN;
+        certProps.notValidAfter = cert.notValidAfter || CERTIN_UNKNOWN;
+        var sigId = CERTIN_SIG_ALG_ASSET[cert.signatureAlgorithm];
+        if (sigId && refByAsset["cqr:crypto:" + CQR.slugify(sigId)]) {
+          certProps.signatureAlgorithmRef = "cqr:crypto:" + CQR.slugify(sigId);
+        }
+        var pkId = pubkeyAssetId(cert.algorithm, cert.keyBits);
+        if (pkId && refByAsset["cqr:crypto:" + CQR.slugify(pkId)]) {
+          certProps.subjectPublicKeyRef = "cqr:crypto:" + CQR.slugify(pkId);
+        }
+        crypto = { assetType: "certificate", certificateProperties: certProps };
+        extraProps.push({
+          name: "cypqcready:certin:signatureAlgorithm",
+          value: (cert.signatureAlgorithm || CERTIN_UNKNOWN) +
+            (cert.signatureAlgorithmOid ? " (" + cert.signatureAlgorithmOid + ")" : ""),
+        });
+        extraProps.push({
+          name: "cypqcready:certin:subjectPublicKey",
+          value: (cert.algorithm || CERTIN_UNKNOWN) +
+            (cert.keyBits != null ? ", " + cert.keyBits + " bits" : ""),
+        });
+        extraProps.push({
+          name: "cypqcready:certin:certificateExtension",
+          value: (asset.certExts || []).length
+            ? asset.certExts.join(", ") : CERTIN_UNKNOWN,
+        });
       } else if (asset.id === "@private-key") {
+        var key = asset.key || {};
+        var keyProps = { type: "private-key", format: "PEM" };
+        if (key.encrypted === false && key.keyBits) keyProps.size = key.keyBits;
         crypto = { assetType: "related-crypto-material",
-          relatedCryptoMaterialProperties: { type: "private-key", format: "PEM" } };
+          relatedCryptoMaterialProperties: keyProps };
+        extraProps.push({ name: "cypqcready:certin:keyId",
+          value: CQR.fnv1a32(asset.findingIds.slice(0, 4).join("|")) });
+        extraProps.push({ name: "cypqcready:certin:keyState",
+          value: CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:keyAlgorithm",
+          value: key.algorithm || CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:keySize",
+          value: key.keyBits ? String(key.keyBits) : CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:keyCreationDate",
+          value: CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:keyActivationDate",
+          value: CERTIN_UNKNOWN });
       } else if (asset.id === "@keystore" || asset.id === "@material") {
         crypto = { assetType: "related-crypto-material",
           relatedCryptoMaterialProperties: { type: "other" } };
       } else if (asset.id === "@tls-config") {
         crypto = { assetType: "protocol", protocolProperties: { type: "tls" } };
+        var proto = asset.protocol || {};
+        extraProps.push({ name: "cypqcready:certin:protocolVersions",
+          value: (proto.versions || []).length
+            ? proto.versions.join(", ") : CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:cipherSuites",
+          value: (proto.cipherSuites || []).length
+            ? proto.cipherSuites.join(", ") : CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:protocolOid",
+          value: CERTIN_UNKNOWN });
       } else {
         crypto = { assetType: "algorithm", algorithmProperties: algProps };
+        var mode = entry.mode || CQR.certinModeForId(asset.id);
+        extraProps.push({ name: "cypqcready:certin:mode",
+          value: mode || CERTIN_UNKNOWN });
+        extraProps.push({ name: "cypqcready:certin:cryptoFunctions",
+          value: CQR.certinCryptoFunctions(entry.primitive).join(", ") });
       }
 
       var properties = [
@@ -637,7 +1417,13 @@
         properties.push({ name: "cypqcready:replacement", value: entry.replacement });
       }
       if (entry.calId) properties.push({ name: "cypqcready:calId", value: entry.calId });
-      if (entry.oid) properties.push({ name: "cypqcready:oid", value: entry.oid });
+      if (asset.algorithm) {
+        properties.push({ name: "cypqcready:oid",
+          value: entry.oid || CERTIN_UNKNOWN });
+      }
+
+      properties = properties.concat(CQR.certinProperties(asset, org));
+      properties = properties.concat(extraProps);
 
       var occ = [];
       var findingsForAsset = CQR.sortFindings(inventory.findings).filter(function (f) {
@@ -655,33 +1441,60 @@
         type: "cryptographic-asset",
         "bom-ref": ref,
         name: asset.name,
+        description: assetDescription(asset),
         cryptoProperties: crypto,
         properties: properties,
       };
       if (occ.length) comp.evidence = { occurrences: occ };
       return comp;
     });
+
+    var supplier = org.supplier || {};
+    var author = org.author || {};
+    var bclass = bom.level ? bom.level : null;
+    var bomClass = bom["class"] || "analyzed";
+    var lifecycle = CERTIN_LIFECYCLE[bomClass] || "post-build";
+    var targetName = meta.target || "scan-target";
+    var targetProps = [
+      { name: "cypqcready:readinessScore", value: String(inventory.readiness.score) },
+      { name: "cypqcready:readinessGrade", value: inventory.readiness.grade },
+      { name: "cypqcready:certin:bomLevel",
+        value: bom.level || CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:bomClass", value: bomClass },
+      { name: "cypqcready:certin:authorOfData",
+        value: (author && author.name) || CERTIN_UNKNOWN },
+    ];
+    var targetComp = {
+      type: "application",
+      "bom-ref": "cqr:target",
+      name: targetName,
+      properties: targetProps,
+    };
+    if (org.componentVersion) targetComp.version = org.componentVersion;
+    if (supplier && supplier.name) targetComp.supplier = { name: supplier.name };
+    var ns = org.namespace || (supplier && supplier.name);
+    if (ns) {
+      targetComp.purl = CQR.certinPurl(ns,
+        targetName.split("/").pop(), org.componentVersion);
+    }
+    if (org.license) targetComp.licenses = [{ expression: org.license }];
+
+    var metadata = {
+      timestamp: inventory.generated,
+      tools: { components: [{ type: "application", name: "cypqcready",
+        version: "0.1.0",
+        description: "Post-quantum readiness scanner (CBOM emitter)" }] },
+      component: targetComp,
+    };
+    if (supplier && supplier.name) metadata.supplier = { name: supplier.name };
+    metadata.lifecycles = [{ phase: lifecycle }];
     return {
       "$schema": "https://cyclonedx.org/schema/bom-" + specVersion + ".schema.json",
       bomFormat: "CycloneDX",
       specVersion: specVersion,
       serialNumber: "urn:uuid:" + serial,
       version: 1,
-      metadata: {
-        timestamp: inventory.generated,
-        tools: { components: [{ type: "application", name: "cypqcready",
-          version: "0.1.0",
-          description: "Post-quantum readiness scanner (CBOM emitter)" }] },
-        component: {
-          type: "application",
-          "bom-ref": "cqr:target",
-          name: targetName,
-          properties: [
-            { name: "cypqcready:readinessScore", value: String(inventory.readiness.score) },
-            { name: "cypqcready:readinessGrade", value: inventory.readiness.grade },
-          ],
-        },
-      },
+      metadata: metadata,
       components: components,
       dependencies: [{ ref: "cqr:target", dependsOn: refs }],
     };
@@ -693,7 +1506,10 @@
     var toolId = base + ":tool";
     var docId = base + ":document";
     var sbomId = base + ":sbom";
-    var targetName = (inventory.meta && inventory.meta.target) || "scan-target";
+    var meta = inventory.meta || {};
+    var org = meta.org || {};
+    var bom = meta.bom || {};
+    var targetName = meta.target || "scan-target";
     var targetId = base + ":target";
 
     function propEntries(asset) {
@@ -704,7 +1520,7 @@
       ];
       if (entry.primitive) {
         pairs.push(["cypqcready:assetType", "algorithm"]);
-        pairs.push(["cypqcready:primitive", entry.primitive]);
+        pairs.push(["cypqcready:primitive", entry.primitive || "unknown"]);
         if (entry.family) pairs.push(["cypqcready:algorithmFamily", entry.family]);
         if (entry.classicalBits != null) pairs.push(["cypqcready:classicalSecurityLevel", String(entry.classicalBits)]);
         if (entry.nistCategory != null) pairs.push(["cypqcready:nistQuantumSecurityLevel", String(entry.nistCategory)]);
@@ -715,7 +1531,11 @@
         if (entry.transition) pairs.push(["cypqcready:transition", entry.transition]);
         if (entry.replacement) pairs.push(["cypqcready:replacement", entry.replacement]);
         if (entry.calId) pairs.push(["cypqcready:calId", entry.calId]);
-        if (entry.oid) pairs.push(["cypqcready:oid", entry.oid]);
+        pairs.push(["cypqcready:oid", entry.oid || CERTIN_UNKNOWN]);
+        var mode = entry.mode || CQR.certinModeForId(asset.id);
+        pairs.push(["cypqcready:certin:mode", mode || CERTIN_UNKNOWN]);
+        pairs.push(["cypqcready:certin:cryptoFunctions",
+          CQR.certinCryptoFunctions(entry.primitive).join(", ")]);
       } else {
         var pseudoType = {
           "@certificate": "certificate",
@@ -725,7 +1545,44 @@
           "@tls-config": "protocol",
         }[asset.id] || "other";
         pairs.push(["cypqcready:assetType", pseudoType]);
+        var cert = asset.cert || {};
+        if (Object.keys(cert).length) {
+          pairs.push(["cypqcready:certin:subjectName",
+            cert.subject || CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:issuerName",
+            cert.issuer || CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:notValidBefore",
+            cert.notValidBefore || CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:notValidAfter",
+            cert.notValidAfter || CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:signatureAlgorithm",
+            cert.signatureAlgorithm || CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:subjectPublicKey",
+            (cert.algorithm || CERTIN_UNKNOWN) +
+            (cert.keyBits != null ? ", " + cert.keyBits + " bits" : "")]);
+        }
+        var key = asset.key || {};
+        if (Object.keys(key).length) {
+          pairs.push(["cypqcready:certin:keyAlgorithm",
+            key.algorithm || CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:keySize",
+            key.keyBits ? String(key.keyBits) : CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:keyState", CERTIN_UNKNOWN]);
+        }
+        if (asset.id === "@tls-config") {
+          var proto = asset.protocol || {};
+          pairs.push(["cypqcready:certin:protocolVersions",
+            (proto.versions || []).length
+              ? proto.versions.join(", ") : CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:cipherSuites",
+            (proto.cipherSuites || []).length
+              ? proto.cipherSuites.join(", ") : CERTIN_UNKNOWN]);
+          pairs.push(["cypqcready:certin:protocolOid", CERTIN_UNKNOWN]);
+        }
       }
+      CQR.certinProperties(asset, org).forEach(function (p) {
+        pairs.push([p.name, p.value]);
+      });
       var files = asset.files.slice(0, 16).join(";");
       if (files) pairs.push(["cypqcready:files", files]);
       return pairs.map(function (p) {
@@ -737,11 +1594,14 @@
       });
     }
 
+    var supplier = org.supplier || {};
+    var ns = org.namespace || (supplier && supplier.name);
+
     var assetIds = [];
     var assetElements = inventory.assets.map(function (asset) {
       var aid = base + ":asset:" + CQR.slugify(asset.id);
       assetIds.push(aid);
-      return {
+      var pkg = {
         type: "software_Package",
         spdxId: aid,
         creationInfo: "_:creationinfo",
@@ -752,6 +1612,11 @@
           cdxProperty: propEntries(asset),
         }],
       };
+      if (ns) {
+        var nv = CQR.certinSplitIdVersion(asset.id);
+        pkg.software_packageUrl = CQR.certinPurl(ns, nv[0], nv[1]);
+      }
+      return pkg;
     });
 
     var relationships = assetIds.map(function (aid, i) {
@@ -764,6 +1629,20 @@
         to: [aid],
       };
     });
+
+    var targetPkg = {
+      type: "software_Package",
+      spdxId: targetId,
+      creationInfo: "_:creationinfo",
+      name: targetName,
+      software_downloadLocation: "NOASSERTION",
+      software_primaryPurpose: "application",
+      software_copyrightText: "NOASSERTION",
+    };
+    if (org.componentVersion) targetPkg.software_packageVersion = org.componentVersion;
+    if (supplier && supplier.name) targetPkg.software_supplier = supplier.name;
+    if (ns) targetPkg.software_packageUrl =
+      CQR.certinPurl(ns, targetName.split("/").pop(), org.componentVersion);
 
     return {
       "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
@@ -792,17 +1671,9 @@
           creationInfo: "_:creationinfo",
           rootElement: [targetId],
           element: [targetId].concat(assetIds),
-          software_sbomType: ["analyzed"],
+          software_sbomType: [bom["class"] || "analyzed"],
         },
-        {
-          type: "software_Package",
-          spdxId: targetId,
-          creationInfo: "_:creationinfo",
-          name: targetName,
-          software_downloadLocation: "NOASSERTION",
-          software_primaryPurpose: "application",
-          software_copyrightText: "NOASSERTION",
-        },
+        targetPkg,
       ].concat(assetElements).concat(relationships),
     };
   };
@@ -884,6 +1755,69 @@
     "classical-broken": "Classically broken/deprecated",
     "material": "Key material / certificates",
   };
+
+  function certinReportSection(inventory, L) {
+    // Mirror of emit_report.py _certin_section.
+    var meta = inventory.meta || {};
+    var org = meta.org || {};
+    var bom = meta.bom || {};
+    var lines = [];
+    lines.push("## CERT-In conformance (v2.0, 09.07.2025)");
+    lines.push("");
+    lines.push("Formats (7.1.5 / 8.4.1.5): CycloneDX (`--format cbom`) and " +
+      "SPDX (`--format spdx`). VEX (\u00a76 / 7.1.6) emission is " +
+      "planned (plan Phase 2); the migration-roadmap statuses " +
+      "below already correspond to the four VEX states " +
+      "(*not affected / affected / fixed / under " +
+      "investigation*).");
+    lines.push("");
+    var supplier = (org.supplier || {}).name;
+    var author = (org.author || {}).name;
+    var ns = org.namespace || supplier;
+    var supplierDisp = supplier || "not set \u2014 add a cypqcready.json or pass --supplier";
+    var authorDisp = author || "not set \u2014 pass --author";
+    var nsDisp = ns || "not set \u2014 pass --namespace";
+    var levelDisp = bom.level || "not set \u2014 pass --bom-level";
+    var classDisp = bom["class"] || "analyzed (default)";
+    lines.push("| \u00a74.2 organization field | Value |");
+    lines.push("|---|---|");
+    lines.push("| Supplier (\u00a74.2.4) | " + supplierDisp + " |");
+    lines.push("| Author of SBOM data (\u00a74.2.16) | " + authorDisp + " |");
+    lines.push("| Unique-identifier namespace (Table 3) | " + nsDisp + " |");
+    lines.push("| SBOM level (\u00a73.1) | " + levelDisp + " |");
+    lines.push("| SBOM classification (\u00a73.2) | " + classDisp + " |");
+    lines.push("");
+    var cmap = (window.CQR_DATA && window.CQR_DATA.certinMap) || null;
+    if (cmap) {
+      lines.push("### Table 9 crypto-asset element coverage");
+      lines.push("");
+      lines.push("Emitted with every CBOM (`cypqcready:certin:*` " +
+        "properties / native cryptoProperties fields); values " +
+        "static analysis cannot know are recorded as explicit " +
+        "`unknown` (\u00a77.1.4 requires presence, not invention).");
+      lines.push("");
+      Object.keys(cmap.cryptoAssetElements).forEach(function (atype) {
+        var ids = cmap.cryptoAssetElements[atype].map(function (e) {
+          return e.id;
+        }).join(", ");
+        lines.push("- **" + atype + "**: " + ids);
+      });
+      lines.push("");
+      lines.push("### Table 5 data-field emission (\u00a74.2)");
+      lines.push("");
+      var fields = cmap.sbomDataFields.map(function (f) { return f.id; })
+        .join(", ");
+      lines.push("All 21 fields: " + fields);
+      lines.push("");
+    }
+    lines.push("Run `cypqcready validate <cbom.json> --profile cert-in` " +
+      "to enforce the minimum-element conformance in CI " +
+      "(exit 1 on missing fields; unique identifiers additionally " +
+      "require supplier/namespace). See " +
+      "docs/cert-in-compliance-plan.md for the clause map.");
+    lines.push("");
+    return lines;
+  }
 
   CQR.emitReport = function (inventory) {
     var r = inventory.readiness;
@@ -967,6 +1901,7 @@
       L.push("- **" + t.date + "** — " + t.event);
     });
     L.push("");
+    certinReportSection(inventory, L).forEach(function (line) { L.push(line); });
     L.push("## Methodology & limitations");
     L.push("");
     L.push("Scoring: `score = max(0, 100 - (25·critical + 10·high + 4·medium + 1·low))`; " +
@@ -1083,6 +2018,7 @@
         note: "",
         algorithm: algorithm || null,
         assetType: "algorithm",
+        role: CQR.sanitizeRole(meta.role),
         recommendation: meta.recommendation || (entry || {}).transition ||
           "Review this cryptographic usage for post-quantum migration.",
         phase: meta.phase != null ? parseInt(meta.phase, 10) : 2,
@@ -1130,6 +2066,7 @@
           note: "",
           algorithm: ourRule && ourRule.algorithm !== "ECC" ? ourRule.algorithm : algorithm,
           assetType: ourRule && ourRule.assetType ? ourRule.assetType : "algorithm",
+          role: (ourRule && ourRule.role) || "implement",
           recommendation: ourRule ? ourRule.recommendation :
             ((entry || {}).transition || "Review this cryptographic usage for post-quantum migration."),
           phase: ourRule && ourRule.phase != null ? ourRule.phase : 2,
@@ -1247,7 +2184,7 @@
     });
     return {
       tool: "cypqcready", toolVersion: "0.1.0",
-      schema: "cypqcready.inventory/1",
+      schema: "cypqcready.inventory/2",
       generated: CQR.nowIso(),
       meta: {
         target: (doc.metadata && doc.metadata.component &&
@@ -1446,13 +2383,16 @@
     var lowTokens = tok(captured).map(function (t) {
       return t.replace(/^[+-]/, "").toLowerCase();
     });
+    var versions = CQR.tlsVersionsIn(lowTokens.join(" "));
     var out = [];
     if (lowTokens.some(function (t) { return t === "sslv2" || t === "sslv3"; })) {
-      out.push({ severity: "critical", note: "SSLv2/SSLv3 protocol enabled" });
+      out.push({ severity: "critical", note: "SSLv2/SSLv3 protocol enabled",
+        tlsVersions: versions.length ? versions : ["SSLv3"] });
     } else if (lowTokens.some(function (t) {
       return t === "tlsv1" || t === "tlsv1.0" || t === "tlsv1.1";
     })) {
       out.push({ severity: "medium",
+        tlsVersions: versions.length ? versions : ["TLS 1.0"],
         note: "TLS 1.0/1.1 enabled - cannot negotiate PQ key exchange" });
     }
     if (lowTokens.some(function (t) { return t === "all"; })) {
@@ -1463,6 +2403,8 @@
       out.push({ severity: "low",
         note: "protocol list present - verify floor >= TLS 1.3" });
     }
+    var hasVersions = out.some(function (e) { return e.tlsVersions; });
+    if (versions.length && !hasVersions) out[0].tlsVersions = versions;
     return out;
   }
 
@@ -1529,6 +2471,7 @@
         else if (up.indexOf("EXP") !== -1) algorithm = up.indexOf("RC4") !== -1 ? "RC4" : "DES";
         else if (up.indexOf("DES") !== -1) algorithm = "DES";
         out.push({ severity: "critical", algorithm: algorithm,
+          cipherSuite: tokn,
           note: "broken/export suite in cipher list: " + tokn });
         return;
       }
@@ -1536,7 +2479,7 @@
         var encId = tls13[up].enc;
         var macId = tls13[up].mac;
         out.push({ severity: encId === "AES-128-GCM" ? "medium" : "info",
-          algorithm: encId, note: "TLS 1.3 suite " + tokn });
+          algorithm: encId, cipherSuite: tokn, note: "TLS 1.3 suite " + tokn });
         if (macId) {
           out.push({ severity: "info", algorithm: macId,
             note: "TLS 1.3 suite hash " + tokn });
@@ -1560,16 +2503,17 @@
       if (encId2 !== undefined && encId2 !== null) {
         if (encId2 === "3DES-TDEA" || encId2 === "DES" || encId2 === "RC4") {
           out.push({ severity: "critical", algorithm: encId2,
-            note: "broken cipher in " + tokn });
+            cipherSuite: tokn, note: "broken cipher in " + tokn });
         } else if (encId2.indexOf("AES-128") === 0) {
           out.push({ severity: "medium", algorithm: encId2,
-            note: "AES-128 (category 1) in " + tokn });
+            cipherSuite: tokn, note: "AES-128 (category 1) in " + tokn });
         } else {
-          out.push({ severity: "info", algorithm: encId2, note: "cipher in " + tokn });
+          out.push({ severity: "info", algorithm: encId2,
+            cipherSuite: tokn, note: "cipher in " + tokn });
         }
       } else if (enc === "NULL") {
         out.push({ severity: "critical", algorithm: null,
-          note: "NULL encryption suite " + tokn });
+          cipherSuite: tokn, note: "NULL encryption suite " + tokn });
       }
       var macNormKey = (mac || "").replace(/[^A-Z0-9]/g, "");
       var macMap = macNormKey ? eng._macNorm[macNormKey] : null;

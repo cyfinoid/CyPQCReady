@@ -12,6 +12,24 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Added
 
+- **CERT-In v2.0 CBOM conformance (Phase 0 + Phase 1)** — the tool now
+  emits the CERT-In Table 5 §4.2 SBOM data fields on every crypto asset
+  (supplier, patch status, EOL date derived from IR 8547 deadlines,
+  criticality, usage restrictions, … explicit `unknown` where static
+  analysis cannot know), the full Table 9 crypto-asset elements (parsed
+  X.509 subject/issuer/validity/signature-algorithm/public-key with bom-ref
+  cross-references, key sizes, TLS protocol versions + cipher suites,
+  algorithm mode + crypto-functions), §3.3.2.2 unique identifiers
+  (`pkg:supplier/…`, Table 3 style), §3.1/§3.2 SBOM level/classification
+  (`--bom-level/--bom-class` → CycloneDX `metadata.lifecycles` + SPDX
+  `sbomType`), and 8.4.2.4 implement-vs-use roles. New:
+  `--supplier/--author/--namespace/--license/--component-version` flags +
+  `cypqcready.json` project config,
+  `cypqcready validate --profile cert-in` CI gate, a CERT-In conformance
+  report section, `data/certin-map.json` clause map, and a stdlib-only
+  X.509/key parser (`asn1min.py`). Console engine mirrors everything —
+  byte-parity extended to org-configured emission. Clause map & scope:
+  `docs/cert-in-compliance-plan.md`.
 - `docs/cert-in-compliance-plan.md` — gap analysis and phased plan for
   CERT-In *Technical Guidelines on SBOM, QBOM & CBOM, AIBOM and HBOM
   v2.0* (09.07.2025): maps every tool-relevant clause (Table 5 SBOM data
