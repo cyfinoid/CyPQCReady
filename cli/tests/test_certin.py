@@ -779,6 +779,141 @@ class TestQbomEmitter(unittest.TestCase):
         Path(bad2).unlink()
 
 
+class TestCsafEmitter(unittest.TestCase):
+    _PRODUCT_STATUS_BUCKET = {
+        "affected": "known_affected",
+        "not_affected": "known_not_affected",
+        "under_investigation": "under_investigation",
+    }
+
+    def setUp(self):
+        from cypqcready import emit_csaf, load_vulndb
+        self.emit_csaf = emit_csaf
+        eng = Engine(load_registry(), load_rules(), load_vulndb())
+        findings, stats = eng.scan_root(str(DEMO))
+        self.inv = eng.build_inventory(findings, stats, NOW, org=ORG,
+                                       bom=BOM)
+        self.doc = emit_csaf.emit(self.inv, "1.7")
+
+    def test_document_min_elements(self):
+        doc = self.doc["document"]
+        self.assertEqual(doc["category"], "csaf_security_advisory")
+        self.assertEqual(doc["csaf_version"], "2.0")
+        self.assertEqual(doc["tracking"]["status"], "draft")
+        self.assertEqual(doc["tracking"]["version"], "1")
+        self.assertTrue(doc["tracking"]["revision_history"])
+        self.assertTrue(doc["tracking"]["id"].startswith("CQR-"))
+        publisher = doc["publisher"]
+        self.assertTrue(publisher["name"])
+        # namespace is a tag URI derived deterministically from the org
+        self.assertEqual(publisher["namespace"], "tag:acmecorp,2026:csaf")
+        self.assertIn("issuing_authority", publisher)
+
+    def test_product_tree_uses_canonical_ids(self):
+        names = self.doc["product_tree"]["full_product_names"]
+        # CSAFPID-0001 is the scanned target (also satisfies schema
+        # minItems for empty scans); assets follow from 0002.
+        self.assertEqual(names[0]["product_id"], "CSAFPID-0001")
+        self.assertIn("scanned target", names[0]["name"])
+        for i, entry in enumerate(names[1:], start=2):
+            self.assertEqual(entry["product_id"], f"CSAFPID-{i:04d}")
+            self.assertTrue(entry["name"])
+        self.assertEqual(len(names), len(self.inv["assets"]) + 1)
+
+    def test_product_status_buckets_mirror_vex(self):
+        pid_by_asset = {
+            a["id"]: f"CSAFPID-{i:04d}"
+            for i, a in enumerate(self.inv["assets"], start=2)
+        }
+        from cypqcready import certin
+        for vuln in self.doc["vulnerabilities"]:
+            if "cve" in vuln:
+                continue  # CVE entries carry known_affected context only
+            asset_id = vuln["ids"][0]["text"]
+            asset = next(a for a in self.inv["assets"]
+                         if a["id"] == asset_id)
+            expected_bucket = TestCsafEmitter._PRODUCT_STATUS_BUCKET[
+                certin.vex_status(asset)]
+            self.assertEqual(vuln["product_status"],
+                             {expected_bucket: [pid_by_asset[asset_id]]})
+
+    def test_affected_assets_have_mitigations(self):
+        asset_by_id = {a["id"]: a for a in self.inv["assets"]}
+        from cypqcready import certin
+        for vuln in self.doc["vulnerabilities"]:
+            if "cve" in vuln or "remediations" not in vuln:
+                continue
+            text = vuln["ids"][0]["text"]
+            status = certin.vex_status(asset_by_id[text])
+            self.assertEqual(status, "affected")
+            self.assertTrue(vuln["remediations"][0]["details"])
+
+    def test_cve_entries_reference_nvd(self):
+        cves = [v for v in self.doc["vulnerabilities"] if "cve" in v]
+        self.assertTrue(cves)
+        for vuln in cves:
+            self.assertRegex(vuln["cve"], r"^CVE-\d{4}-\d{4,}$")
+            self.assertTrue(vuln["product_status"]["known_affected"])
+            self.assertTrue(vuln["references"][0]["url"].startswith("https://"))
+
+    def test_empty_scan_keeps_schema_minitems(self):
+        # A scan with zero crypto assets: the scanned target is the
+        # subject product and an honest under_investigation statement
+        # keeps full_product_names/vulnerabilities at minItems 1.
+        from cypqcready import load_vulndb
+        eng = Engine(load_registry(), load_rules(), load_vulndb())
+        empty_stats = {"target": "empty-target", "filesScanned": 0,
+                       "filesSkipped": 0, "binaryFiles": 0, "bytes": 0,
+                       "skippedExts": {}, "excludes": []}
+        inv = eng.build_inventory([], empty_stats, NOW, org=ORG, bom=BOM)
+        doc = self.emit_csaf.emit(inv, "1.7")
+        names = doc["product_tree"]["full_product_names"]
+        self.assertEqual(len(names), 1)
+        self.assertEqual(names[0]["product_id"], "CSAFPID-0001")
+        self.assertEqual(len(doc["vulnerabilities"]), 1)
+        self.assertEqual(doc["vulnerabilities"][0]["product_status"],
+                         {"under_investigation": ["CSAFPID-0001"]})
+
+    def test_deterministic(self):
+        self.assertEqual(self.emit_csaf.emit(self.inv, "1.7"),
+                         self.emit_csaf.emit(self.inv, "1.7"))
+
+    @unittest.skipUnless(HAVE_JSONSCHEMA, "jsonschema not installed")
+    def test_official_schema_validation(self):
+        import os
+        import tempfile
+        from jsonschema import Draft7Validator
+        cache = Path(tempfile.gettempdir()) / "cqr-cdx-schemas"
+        cache.mkdir(exist_ok=True)
+        csaf_path = cache / "csaf_2.0.schema.json"
+        if not csaf_path.exists():
+            import subprocess
+            tmp_path = csaf_path.with_suffix(".tmp")
+            try:
+                subprocess.run(
+                    ["curl", "-sfL", "-o", str(tmp_path),
+                     "https://docs.oasis-open.org/csaf/csaf/v2.0/"
+                     "csaf_json_schema.json"],
+                    check=True, timeout=60)
+                os.replace(tmp_path, csaf_path)
+            except Exception as e:
+                self.skipTest(f"CSAF schema unavailable: {e}")
+            finally:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+        try:
+            schema = json.loads(csaf_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            # Corrupt/partial cache entry: drop it so the next run
+            # re-fetches instead of erroring forever.
+            csaf_path.unlink(missing_ok=True)
+            self.skipTest(f"CSAF schema cache unusable: {e}")
+        errors = sorted(Draft7Validator(schema)
+                        .iter_errors(self.doc), key=lambda e: str(e.path))
+        self.assertEqual(errors, [], "; ".join(
+            f"{list(e.absolute_path)}: {e.message}" for e in errors[:5]))
+
+
 class TestSignCommand(unittest.TestCase):
     def test_digest_only_when_no_key(self):
         import os

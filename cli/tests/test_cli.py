@@ -55,9 +55,9 @@ class TestScan(CliCase):
             names = {p.name for p in Path(tmp).iterdir()}
             self.assertIn("cypqcready.json", names)
             self.assertIn("cypqcready.cyclonedx-1.7.json", names)
-            self.assertIn("cypqcready.spdx", names)
-            self.assertIn("cypqcready.sarif", names)
-            self.assertIn("cypqcready.report", names)
+            self.assertIn("cypqcready.spdx.json", names)
+            self.assertIn("cypqcready.sarif.json", names)
+            self.assertIn("cypqcready.report.md", names)
 
     def test_scan_out_single_file(self):
         with tempfile.TemporaryDirectory() as tmp:
