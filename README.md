@@ -69,18 +69,23 @@ in sync with `main`), then:
 pip install ./cli          # stdlib-only: no dependencies
 cypqcready scan examples/demo-app                 # human-readable table
 cypqcready scan . --format cbom -o cbom.json      # CycloneDX 1.7 CBOM
+cypqcready scan . --format vex                    # VEX (CERT-In §6 statuses)
+cypqcready scan . --format qbom --qbom-meta qbom.json   # QBOM (Table 8)
 cypqcready scan . --format spdx --format report --out artifacts/
 cypqcready scan . --fail-on high                  # CI gate, exit 2 on breach
 cypqcready scan . --supplier "Acme Corp" --namespace AcmeCorp \
                  --bom-level complete --bom-class source --format cbom
 cypqcready validate cbom.json                     # structural validation
 cypqcready validate cbom.json --profile cert-in   # + CERT-In v2.0 minimum elements
+cypqcready sign cbom.json --sign-key release.pem  # digest manifest + detached sig
+cypqcready review --previous q1.cbom.json --current q2.cbom.json  # exit 2 on regressions
 cypqcready selftest                               # verify data integrity
 ```
 
 CERT-In organization metadata (supplier, author, unique-identifier
 namespace) can also live in a `cypqcready.json` next to the scanned target
 — see [examples/cypqcready.example.json](examples/cypqcready.example.json).
+End-to-end walkthrough: [docs/cert-in-compliance.md](docs/cert-in-compliance.md).
 
 ### Semgrep (high-precision mode)
 
@@ -128,11 +133,15 @@ material), classical security bits, NIST PQC security category, OID, the IR
   subject/issuer/validity, key sizes, protocol versions/cipher suites,
   algorithm mode/crypto-functions), Table 3 unique identifiers
   (`pkg:supplier/...`), implement-vs-use roles (8.4.2.4), SBOM
-  level/classification (§3.1/§3.2), and a CI gate:
-  `cypqcready validate <cbom> --profile cert-in`. Organization metadata
+  level/classification (§3.1/§3.2), VEX statements with the four CERT-In
+  statuses (§6/7.1.6), a curated offline CVE map (7.1.7/8.4.1.7), QBOM
+  profile (Table 8), digest+detached-signature attestations (5.3.3.2/§5.4),
+  a quarterly-review drift gate (8.4.2.8), and the
+  `validate --profile cert-in` CI conformance check. Organization metadata
   comes from `cypqcready.json`
   ([example](examples/cypqcready.example.json)) or CLI flags
-  (`--supplier/--author/--namespace/--bom-level/--bom-class`). Clause map
+  (`--supplier/--author/--namespace/--bom-level/--bom-class`). Guide:
+  [docs/cert-in-compliance.md](docs/cert-in-compliance.md); clause map
   and scope: [docs/cert-in-compliance-plan.md](docs/cert-in-compliance-plan.md).
 - **NIST IR 8547 (final, October 2026)** — transition statuses and security
   categories (Tables 1–8); **NIST CSOR** — algorithm OIDs (ML-KEM

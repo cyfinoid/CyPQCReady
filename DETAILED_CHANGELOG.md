@@ -99,6 +99,94 @@ code).
 
 ---
 
+## 2026-12-22 — CERT-In v2.0 Phase 2: VEX, vulndb, QBOM, sign, review
+
+**Summary:** Implemented Phase 2 of `docs/cert-in-compliance-plan.md`:
+VEX emission with the four CERT-In statuses, the curated offline
+vulnerability map, the QBOM quantum-system profile, BOM signing
+(digest manifest + optional openssl detached signature), and the
+quarterly review drift gate. Full JS↔Python byte parity for the new
+emitters, verified by extending the org-metadata parity test.
+
+**Why:** CERT-In §6/7.1.6/8.4.1.6 require VEX documents with the four
+statuses after vulnerability discovery; 7.1.7/8.4.1.7 require
+integration with vulnerability data; §8.3/Table 8 define the QBOM
+minimum elements for quantum systems; 5.3.3.2/§5.4 require digital
+signatures on shared BOMs; 8.4.2.8 mandates ≥ quarterly BOM reviews.
+Phase 1 made the CBOM carry the minimum elements; Phase 2 delivers the
+process artifacts around it.
+
+**How (key edits):**
+- `data/vulndb.json` (new, curated): 12 entries (ROCA, Debian PRNG,
+  POODLE, DROWN, FREAK, Logjam, Sweet32, RC4 biases, SLOTH, two OpenSSL
+  DH reuse flaws, Curveball), each with applicability condition, NVD
+  reference, and prefix/version/suite-regex matchers; synced to the CLI
+  package and console bundle; NOTICE.md gains the NVD + CERT-In source
+  attributions.
+- `engine.py`: `Engine(registry, rules, vulndb)`; `match_vulndb()`
+  attaches CVE ids per finding (algorithm prefix / TLS version /
+  cipher-suite regex); assets aggregate `vulnerabilityIds`;
+  `build_inventory` carries the vulndb so emitters stay pure.
+- `certin.py`: `vex_status()` — status by classification with material
+  refinement on parsed pubkey algorithm; the TLS protocol asset is
+  affected whenever it exists (classical key establishment configured);
+  **no affected→fixed upgrade** — live vulnerable usage is never stamped
+  `resolved` because a replacement exists elsewhere in the corpus (that
+  fact is advisory, surfaced via the statement's `recommendation`);
+  `CDX_ANALYSIS_STATE` mapping; `certin:vulnerabilities` now lists
+  mapped CVEs or `none-mapped-by-vulndb`.
+- `emit_cdx.py`/`core.js`: CycloneDX `vulnerabilities` section
+  (bom-ref, id, NVD source, description with condition, ratings,
+  affects→asset bom-refs).
+- `emit_vex.py`/`CQR.emitVex` (new): per-asset statements (source: NIST
+  IR 8547 via DOI), `recommendation` at the vulnerability level (the
+  1.7 schema forbids it inside `analysis` — caught by the
+  official-schema test), analysis.state enum + `cypqcready:vex:status`
+  for the guideline vocabulary; vulndb CVEs ride along; shared
+  `truncate()` for byte parity with the JS mirror.
+- `emit_qbom.py`/`CQR.emitQbom` (new): `--format qbom --qbom-meta
+  qbom.json` (JSON, not TOML — stdlib 3.10 decision); Table 8 elements
+  as `cypqcready:qbom:*` on a `device` subject component, explicit
+  unknowns for omitted facts, auto-filled asset list + structured
+  vulnerability records + attestation scaffold; console Export tab
+  gains VEX/QBOM buttons.
+- `cli.py`: `sign` (injectable `_find_openssl`; degrades to digest-only
+  with a stderr warning when openssl is missing **or fails** — the
+  manifest is always written) and `review` (drift summary,
+  days-to-IR-8547-deadline table, exit 2 on new vulnerable assets or
+  status-rank regressions; tolerant of null metadata, rejects invalid
+  `--now` with exit 1); `selftest` validates vulndb entry shape +
+  suiteRegex compilation.
+- Tests: `TestVulndbMapping` (5, incl. the anchored-DHE guard that keeps
+  Logjam off ECDHE/ECDSA assets), `TestVexEmitter` (8, incl. official
+  1.7 schema validation and the no-false-`resolved` assertion),
+  `TestQbomEmitter` (3), `TestSignCommand` (5 — absence case,
+  deterministic digest, stub-openssl plumbing, failing-openssl
+  degradation, error path), `TestReviewCommand` (3); parity test
+  extended with VEX + QBOM.
+
+**Verification:** 242 unit + e2e tests pass (incl. both parity tests
+covering inventory/CBOM 1.7/1.6/SPDX/VEX/QBOM/report byte-identity and
+official CycloneDX 1.7 schema validation of the VEX document);
+coverage 89% (emit_vex 100%, certin 99%, emit_qbom 88%); `selftest:
+OK`; `aidc-scan` clean (semgrep + gitleaks); manual check: real openssl
+detached signature verifies (`Verified OK`), failing-openssl degrades
+to digest-only, review exits 0 on identical CBOMs and 2 when a
+classical-broken asset appears mid-quarter. Fresh-eyes review (second
+subagent pass) found 2 majors + 8 minors — all fixed, including the
+Logjam matcher anchoring (was attaching CVE-2015-4000 to ECDHE/ECDSA
+assets) and the removal of the false-`resolved` VEX upgrade.
+
+**Notes:** SARIF CVE-link enrichment deferred (documented in the plan).
+QBOM meta is JSON by the same 3.10-stdlib decision as the org config
+(the plan sketch said TOML — corrected there). Sign supports one
+detached signature per document; multi-signature flows are out of
+scope. Phase 3 (CSAF minimal advisory emitter + HBOM linkage docs)
+remains.
+
+---
+
+
 ## 2026-12-22 — CERT-In v2.0 CBOM conformance: Phase 0 + Phase 1
 
 **Summary:** Implemented Phase 0 and Phase 1 of

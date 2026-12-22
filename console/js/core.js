@@ -133,9 +133,11 @@
 
   // --------------------------------------------------------------- engine
 
-  function Engine(registry, rules) {
+  function Engine(registry, rules, vulndb) {
     this.registry = registry;
     this.rules = rules;
+    this.vulndb = vulndb || { entries: [] };
+    this._vulnSuiteRes = {};
     this.algorithms = {};
     (registry.algorithms || []).forEach(function (a) {
       this.algorithms[a.id] = a;
@@ -328,9 +330,46 @@
       var tlsVersions = extra.tlsVersions;
       if (rule.id === "CQR-TLS-LEGACY") tlsVersions = CQR.tlsVersionsIn(line);
       if (tlsVersions && tlsVersions.length) finding.tlsVersions = tlsVersions;
+      // CERT-In 7.1.7 / 8.4.1.7: curated vulndb attachment (mirror of
+      // engine.py match_vulndb).
+      var vulns = self.matchVulndb(
+        algorithm, tlsVersions || [],
+        (finding.cipherSuite || "") + " " + matchText);
+      if (vulns.length) finding.vulnerabilityIds = vulns;
       findings.push(finding);
     });
     return findings;
+  };
+
+  Engine.prototype.matchVulndb = function (algorithm, tlsVersions, suiteText) {
+    // Mirror of engine.py match_vulndb — curated order preserved.
+    var matched = [];
+    var cache = this._vulnSuiteRes;
+    (this.vulndb.entries || []).forEach(function (entry) {
+      var hit = false;
+      (entry.algorithmPrefixes || []).forEach(function (p) {
+        if (algorithm && algorithm.indexOf(p) === 0) hit = true;
+      });
+      if (!hit && entry.tlsVersions && entry.tlsVersions.length) {
+        (tlsVersions || []).forEach(function (v) {
+          if (entry.tlsVersions.indexOf(v) !== -1) hit = true;
+        });
+      }
+      if (!hit && entry.suiteRegex) {
+        var re = cache[entry.id];
+        if (re === undefined) {
+          // nosemgrep: detect-non-literal-regexp — same trusted synced-data
+          // source as the rule.extract regex above (data/vulndb.json, the
+          // curated offline map; not user-controlled input).
+          try { re = new RegExp(entry.suiteRegex); } // nosemgrep
+          catch (e) { re = false; }
+          cache[entry.id] = re;
+        }
+        if (re && re.test(suiteText)) hit = true;
+      }
+      if (hit) matched.push(entry.id);
+    });
+    return matched;
   };
 
   var TLS_VERSION_CANON = {
@@ -454,6 +493,7 @@
         g = groups[key] = {
           id: key, occurrences: 0, filesMap: {}, maxSeverity: "info",
           findingIds: [], roles: {}, versions: {}, suites: {},
+          vulnerabilityIds: {},
         };
       }
       g.occurrences++;
@@ -461,6 +501,9 @@
       g.findingIds.push(f.id);
       if (f.role) g.roles[f.role] = true;
       (f.tlsVersions || []).forEach(function (v) { g.versions[v] = true; });
+      (f.vulnerabilityIds || []).forEach(function (v) {
+        g.vulnerabilityIds[v] = true;
+      });
       // Table 9 protocols: cipher suites belong to the protocol asset,
       // even when the finding itself groups by algorithm. A finding that
       // already groups into @tls-config (NULL suites) is counted once
@@ -474,7 +517,7 @@
             tg = groups["@tls-config"] = {
               id: "@tls-config", occurrences: 0, filesMap: {},
               maxSeverity: "info", findingIds: [], roles: {}, versions: {},
-              suites: {},
+              suites: {}, vulnerabilityIds: {},
             };
           }
           tg.suites[f.cipherSuite] = true;
@@ -507,6 +550,7 @@
         files: Object.keys(g.filesMap).sort(),
         findingIds: g.findingIds,
         roles: Object.keys(g.roles).sort(),
+        vulnerabilityIds: Object.keys(g.vulnerabilityIds).sort(),
       };
       if (entry) {
         asset.algorithm = {
@@ -676,6 +720,7 @@
       findings: sorted,
       roadmap: this.buildRoadmap(sorted),
       timeline: (this.registry && this.registry.ir8547Timeline) || [],
+      vulndb: this.vulndb || { entries: [] },
     };
   };
 
@@ -810,13 +855,16 @@
     var supplier = org.supplier || {};
     var author = org.author || {};
     var status = entry.status;
+    var vulns = (asset.vulnerabilityIds || []).slice().sort();
     var props = [
       { name: "cypqcready:certin:supplier",
         value: (supplier && supplier.name) || CERTIN_UNKNOWN },
       { name: "cypqcready:certin:license", value: CERTIN_UNKNOWN },
       { name: "cypqcready:certin:origin", value: CERTIN_UNKNOWN },
       { name: "cypqcready:certin:dependencies", value: CERTIN_UNKNOWN },
-      { name: "cypqcready:certin:vulnerabilities", value: CERTIN_UNKNOWN },
+      { name: "cypqcready:certin:vulnerabilities",
+        value: vulns.length ? vulns.join(", ")
+          : "none-mapped-by-vulndb (see data/vulndb.json policy)" },
       { name: "cypqcready:certin:patchStatus",
         value: CQR.certinPatchStatus(entry.replacement) },
       { name: "cypqcready:certin:releaseDate", value: CERTIN_UNKNOWN },
@@ -1449,6 +1497,35 @@
       return comp;
     });
 
+    // CERT-In 7.1.7/8.4.1.7: curated CVEs mapped from vulndb (mirror of
+    // emit_cdx._vuln_entries). Sorted by first appearance in curated
+    // order; each entry lists every asset that matched it.
+    var vulndbEntries = {};
+    ((inventory.vulndb || {}).entries || []).forEach(function (e) {
+      vulndbEntries[e.id] = e;
+    });
+    var vulnOrder = [], vulnAffects = {};
+    inventory.assets.forEach(function (asset) {
+      var aRef = "cqr:crypto:" + CQR.slugify(asset.id);
+      (asset.vulnerabilityIds || []).forEach(function (vid) {
+        if (!vulnAffects[vid]) { vulnAffects[vid] = []; vulnOrder.push(vid); }
+        if (vulnAffects[vid].indexOf(aRef) === -1) vulnAffects[vid].push(aRef);
+      });
+    });
+    var vulnerabilities = [];
+    vulnOrder.forEach(function (vid) {
+      var e = vulndbEntries[vid];
+      if (!e) return; // unknown id in asset data — never fabricate details
+      vulnerabilities.push({
+        "bom-ref": "cqr:vuln:" + CQR.slugify(vid),
+        id: vid,
+        source: { name: "NVD", url: e.ref },
+        description: e.note + " Applies when: " + e.condition + ".",
+        ratings: [{ severity: e.severity }],
+        affects: vulnAffects[vid].map(function (r) { return { ref: r }; }),
+      });
+    });
+
     var supplier = org.supplier || {};
     var author = org.author || {};
     var bclass = bom.level ? bom.level : null;
@@ -1488,7 +1565,7 @@
     };
     if (supplier && supplier.name) metadata.supplier = { name: supplier.name };
     metadata.lifecycles = [{ phase: lifecycle }];
-    return {
+    var doc = {
       "$schema": "https://cyclonedx.org/schema/bom-" + specVersion + ".schema.json",
       bomFormat: "CycloneDX",
       specVersion: specVersion,
@@ -1498,6 +1575,8 @@
       components: components,
       dependencies: [{ ref: "cqr:target", dependsOn: refs }],
     };
+    if (vulnerabilities.length) doc.vulnerabilities = vulnerabilities;
+    return doc;
   };
 
   CQR.emitSpdx = function (inventory) {
@@ -1676,6 +1755,237 @@
         targetPkg,
       ].concat(assetElements).concat(relationships),
     };
+  };
+
+  // ------------------------------------------------------------- VEX
+  // CERT-In 7.1.6/8.4.1.6 statuses; CycloneDX analysis.state enum mapped
+  // per the official CycloneDX↔VEX mapping (mirror of certin.py).
+  var VEX_STATUS_BY_CLASS = {
+    "quantum-vulnerable": "affected",
+    "classical-broken": "affected",
+    "grover-weakened": "affected",
+    "acceptable": "not_affected",
+    "quantum-ready": "not_affected",
+    "hybrid": "not_affected",
+    "material": "under_investigation",
+  };
+  var CDX_ANALYSIS_STATE = {
+    "affected": "exploitable",
+    "fixed": "resolved",
+    "not_affected": "not_affected",
+    "under_investigation": "in_triage",
+  };
+  var VEX_RATING_BY_SEVERITY = {
+    "critical": "critical", "high": "high", "medium": "medium",
+    "low": "low", "info": "info",
+  };
+  var VEX_SOURCE = {
+    name: "NIST IR 8547 transition status (post-quantum exposure)",
+    url: "https://doi.org/10.6028/NIST.IR.8547",
+  };
+
+  CQR.vexStatus = function (asset, assetIds) {
+    // Mirror of certin.py vex_status: no affected→fixed upgrade — a
+    // replacement elsewhere in the corpus does not remediate live usage.
+    var aid = asset.id || "";
+    if (aid === "@tls-config") return "affected";
+    var classification = asset.classification || "material";
+    var status = VEX_STATUS_BY_CLASS[classification] || "under_investigation";
+    if (status === "under_investigation" &&
+        (aid === "@certificate" || aid === "@private-key")) {
+      var parsed = asset.cert || asset.key || {};
+      var alg = parsed.algorithm || "";
+      if (alg.indexOf("rsa") === 0 || alg.indexOf("ecdsa") === 0 ||
+          alg.indexOf("id-ec") === 0 || alg.indexOf("P-") === 0 ||
+          (aid === "@private-key" && alg)) {
+        status = "affected";
+      }
+    }
+    return status;
+  };
+
+  function vexDetail(asset) {
+    var entry = asset.algorithm || {};
+    var parts = ["Classification: " + asset.classification];
+    if (entry.status) parts.push("NIST status: " + entry.status);
+    if (entry.transition) parts.push(entry.transition);
+    return CQR.truncate(parts.join("; "), 512);
+  }
+
+  CQR.emitVex = function (inventory, specVersion) {
+    specVersion = specVersion || "1.7";
+    var serial = CQR.uuidFromHash(CQR.fnv1a32(
+      inventory.findings.map(function (f) { return f.id; }).join("") +
+      "|vex"));
+    var assetIds = inventory.assets.map(function (a) { return a.id; });
+    var components = CQR.emitCdx(inventory, specVersion).components;
+    var statements = [];
+    inventory.assets.forEach(function (asset) {
+      var ref = "cqr:crypto:" + CQR.slugify(asset.id);
+      var status = CQR.vexStatus(asset, assetIds);
+      var entry = asset.algorithm || {};
+      var recommendation = entry.replacement ||
+        "Review this cryptographic asset for post-quantum migration.";
+      if (asset.id === "@tls-config") {
+        recommendation = "Migrate to TLS 1.3 with PQ key exchange " +
+          "(X25519MLKEM768 hybrid); remove SSLv2/v3 and TLS 1.0/1.1.";
+      }
+      statements.push({
+        "bom-ref": "cqr:vex:" + CQR.slugify(asset.id),
+        id: asset.id.charAt(0) === "@" ? asset.id.slice(1) : asset.id,
+        source: {
+          name: VEX_SOURCE.name, url: VEX_SOURCE.url,
+        },
+        ratings: [{ severity: VEX_RATING_BY_SEVERITY[asset.severity] || "unknown" }],
+        description: vexDetail(asset),
+        recommendation: CQR.truncate(recommendation, 512),
+        analysis: {
+          state: CDX_ANALYSIS_STATE[status],
+          detail: CQR.truncate("CERT-In VEX status: " + status + ". " +
+            vexDetail(asset), 512),
+        },
+        affects: [{ ref: ref }],
+        properties: [{ name: "cypqcready:vex:status", value: status }],
+      });
+    });
+    // Curated CVEs ride along without analysis statements (mirror).
+    var vulndbEntries = {};
+    ((inventory.vulndb || {}).entries || []).forEach(function (e) {
+      vulndbEntries[e.id] = e;
+    });
+    var vulnOrder = [], vulnAffects = {};
+    inventory.assets.forEach(function (asset) {
+      var aRef = "cqr:crypto:" + CQR.slugify(asset.id);
+      (asset.vulnerabilityIds || []).forEach(function (vid) {
+        if (!vulnAffects[vid]) { vulnAffects[vid] = []; vulnOrder.push(vid); }
+        if (vulnAffects[vid].indexOf(aRef) === -1) vulnAffects[vid].push(aRef);
+      });
+    });
+    var cves = [];
+    vulnOrder.forEach(function (vid) {
+      var e = vulndbEntries[vid];
+      if (!e) return;
+      cves.push({
+        "bom-ref": "cqr:vuln:" + CQR.slugify(vid),
+        id: vid,
+        source: { name: "NVD", url: e.ref },
+        description: e.note + " Applies when: " + e.condition + ".",
+        ratings: [{ severity: e.severity }],
+        affects: vulnAffects[vid].map(function (r) { return { ref: r }; }),
+      });
+    });
+    return {
+      "$schema": "https://cyclonedx.org/schema/bom-" + specVersion + ".schema.json",
+      bomFormat: "CycloneDX",
+      specVersion: specVersion,
+      serialNumber: "urn:uuid:" + serial,
+      version: 1,
+      metadata: {
+        timestamp: inventory.generated,
+        tools: { components: [{ type: "application", name: "cypqcready",
+          version: "0.1.0",
+          description: "Post-quantum readiness scanner (VEX emitter)" }] },
+        component: {
+          type: "application",
+          "bom-ref": "cqr:target",
+          name: (inventory.meta && inventory.meta.target) || "scan-target",
+          properties: [{ name: "cypqcready:vex:profile",
+            value: "cert-in-2.0" }],
+        },
+      },
+      components: components,
+      vulnerabilities: statements.concat(cves),
+    };
+  };
+
+  // ------------------------------------------------------------- QBOM
+  // CERT-In §8.3 Table 8 (mirror of emit_qbom.py).
+  var QBOM_ELEMENTS = ["modelName", "version", "vendorOrigin",
+    "licenseInformation", "communicationProtocol", "hardware",
+    "softwareDependencies", "environmentalImpact"];
+
+  CQR.emitQbom = function (inventory, meta, specVersion) {
+    meta = meta || {};
+    specVersion = specVersion || "1.7";
+    var org = (inventory.meta || {}).org || {};
+    var supplier = org.supplier || {};
+    var vendor = meta.vendorOrigin || (supplier && supplier.name) || "";
+    var serial = CQR.uuidFromHash(CQR.fnv1a32(
+      inventory.findings.map(function (f) {
+        return f.ruleId + "|" + f.file + "|" + f.line + "|" + f.match;
+      }).join("") + "|qbom"));
+    var vulns = [];
+    inventory.assets.forEach(function (a) {
+      (a.vulnerabilityIds || []).forEach(function (v) {
+        if (vulns.indexOf(v) === -1) vulns.push(v);
+      });
+    });
+    vulns.sort();
+    var properties = QBOM_ELEMENTS.map(function (k) {
+      return { name: "cypqcready:qbom:" + k,
+        value: meta[k] || CERTIN_UNKNOWN };
+    });
+    properties.push({ name: "cypqcready:qbom:vulnerabilities",
+      value: vulns.length ? vulns.join(", ")
+        : "none-mapped-by-vulndb (see data/vulndb.json policy)" });
+    properties.push({ name: "cypqcready:qbom:attestations",
+      value: "unsigned (run `cypqcready sign` to attach a SHA-256 " +
+        "digest manifest and optional detached signature)" });
+    properties.push({ name: "cypqcready:qbom:profile",
+      value: "cert-in-2.0" });
+    var system = {
+      type: "device",
+      "bom-ref": "cqr:qbom:system",
+      name: meta.modelName || CERTIN_UNKNOWN,
+      properties: properties,
+    };
+    if (meta.version) system.version = meta.version;
+    if (vendor) system.supplier = { name: vendor };
+    var components = CQR.emitCdx(inventory, specVersion).components;
+    var refs = components.map(function (c) { return c["bom-ref"]; });
+    var doc = {
+      "$schema": "https://cyclonedx.org/schema/bom-" + specVersion + ".schema.json",
+      bomFormat: "CycloneDX",
+      specVersion: specVersion,
+      serialNumber: "urn:uuid:" + serial,
+      version: 1,
+      metadata: {
+        timestamp: inventory.generated,
+        tools: { components: [{ type: "application", name: "cypqcready",
+          version: "0.1.0",
+          description: "Post-quantum readiness scanner (QBOM emitter)" }] },
+        component: system,
+      },
+      components: components,
+      dependencies: [{ ref: "cqr:qbom:system", dependsOn: refs }],
+    };
+    var vulndbEntries = {};
+    ((inventory.vulndb || {}).entries || []).forEach(function (e) {
+      vulndbEntries[e.id] = e;
+    });
+    var vulnOrder = [], vulnAffects = {};
+    inventory.assets.forEach(function (asset) {
+      var aRef = "cqr:crypto:" + CQR.slugify(asset.id);
+      (asset.vulnerabilityIds || []).forEach(function (vid) {
+        if (!vulnAffects[vid]) { vulnAffects[vid] = []; vulnOrder.push(vid); }
+        if (vulnAffects[vid].indexOf(aRef) === -1) vulnAffects[vid].push(aRef);
+      });
+    });
+    var vulns = [];
+    vulnOrder.forEach(function (vid) {
+      var e = vulndbEntries[vid];
+      if (!e) return;
+      vulns.push({
+        "bom-ref": "cqr:vuln:" + CQR.slugify(vid),
+        id: vid,
+        source: { name: "NVD", url: e.ref },
+        description: e.note + " Applies when: " + e.condition + ".",
+        ratings: [{ severity: e.severity }],
+        affects: vulnAffects[vid].map(function (r) { return { ref: r }; }),
+      });
+    });
+    if (vulns.length) doc.vulnerabilities = vulns;
+    return doc;
   };
 
   CQR.emitSarif = function (inventory) {
@@ -2733,7 +3043,7 @@
 
   CQR.boot = function () {
     var data = window.CQR_DATA;
-    CQR.engine = new Engine(data.registry, data.rules);
+    CQR.engine = new Engine(data.registry, data.rules, data.vulndb);
     window.CQR_ENGINE = CQR.engine;
     return CQR;
   };

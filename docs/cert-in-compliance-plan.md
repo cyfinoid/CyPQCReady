@@ -189,6 +189,8 @@ roles and registry `mode` presence; the semgrep packs carry explicit
 
 ## 4. Phase 2 — VEX, vulnerability data, QBOM profile, quarterly review
 
+**Status: DONE (implemented).** Deviations from the sketch noted inline.
+
 1. **Vulnerability mapping (7.1.7, 8.4.1.7).** New curated
    `data/vulndb.json` (synced like the registry, CC0/PUBLIC-DOMAIN-sourced
    entries documented in `NOTICE.md`): CVE id, affected algorithm/protocol
@@ -231,9 +233,45 @@ roles and registry `mode` presence; the semgrep packs carry explicit
    drift report (added/removed assets, classification changes, CVE deltas),
    days-until-IR-8547-deadline per asset, exit 2 on regressions — a CI gate
    for the mandated periodic review.
-6. **Console parity + tests** for every item; docs: new
-   `docs/cert-in-compliance.md` end-user guide (how to produce a
-   CERT-In-conformant CBOM + VEX + QBOM package), changelog entries.
+6. **Console parity + tests** for every item; docs:
+   [docs/cert-in-compliance.md](cert-in-compliance.md) end-user guide
+   (CBOM + VEX + QBOM package walkthrough), changelog entries.
+
+Shipped specifics (with deviations from the original sketch):
+- `data/vulndb.json` — 12 curated entries (ROCA, Debian PRNG, POODLE,
+  DROWN, FREAK, Logjam, Sweet32, RC4 biases, SLOTH, two OpenSSL DH
+  reuses, Curveball), each with an explicit applicability condition and
+  NVD reference; matched at finding level via algorithm prefixes, TLS
+  versions, or cipher-suite regex; aggregated onto assets
+  (`vulnerabilityIds`), emitted as the CycloneDX `vulnerabilities`
+  section and into the `cypqcready:certin:vulnerabilities` field
+  (`none-mapped-by-vulndb` when nothing matches). SARIF enrichment was
+  **deferred** — SARIF already carries the rule locations; adding CVE
+  links there is polish, not conformance.
+- `emit_vex.py` / `CQR.emitVex` — one statement per asset; CycloneDX
+  `analysis.state` uses the schema's enum (affected→exploitable,
+  under investigation→in_triage, not_affected stays); the CERT-In
+  quadruple travels as `cypqcready:vex:status`. **Deliberately no
+  affected→fixed upgrade**: the sketched "replacement present in corpus
+  → fixed" was dropped — live vulnerable usage is not remediated by a
+  replacement elsewhere, and CycloneDX `resolved` would misstate it to
+  VEX consumers (the statement's `recommendation` names the replacement
+  instead). CVE records ride along without analysis. `recommendation`
+  sits at the vulnerability level (the schema forbids it inside
+  `analysis` — caught by the official-schema test).
+- QBOM: `--qbom-meta qbom.json` (**JSON, not TOML** — same
+  stdlib-3.10 decision as cypqcready.json), `--format qbom` emits a
+  CycloneDX document whose subject is the quantum system (`device`
+  component with `cypqcready:qbom:*` properties) plus the auto-filled
+  Table 9 asset list and mapped vulnerabilities; unknowns stay explicit.
+  Console Export tab offers VEX + QBOM downloads.
+- `cypqcready sign` — SHA-256 digest manifest always; optional detached
+  signature via an injectable openssl lookup (absence-case tested; a
+  stub-executable test covers the plumbing; the real path was verified
+  manually against `openssl dgst -verify`).
+- `cypqcready review` — CBOM-vs-CBOM drift (added/removed/changed),
+  days-to-IR-8547-deadline table, exit 2 on regressions (new
+  vulnerable-class assets, status-rank regressions).
 
 ---
 
@@ -278,13 +316,14 @@ section.
       documented reason (7.1.4, §4.2)
 - [ ] Every Table 9 element present for algorithms, keys, protocols,
       certificates — or `unknown` + limitation note
-- [ ] CERT-In-style unique identifier per component (§3.3.2.2)
-- [ ] `--format vex` with the four statuses (7.1.6, 8.4.1.6)
-- [ ] `vulndb.json` mapping surfaced in CBOM/VEX (7.1.7, 8.4.1.7)
-- [ ] QBOM profile covers all Table 8 elements (§8.3)
-- [ ] Signed BOM + digest manifest (5.3.3.2, 5.4)
-- [ ] `review` drift command supports the ≥ quarterly cycle (8.4.2.8)
-- [ ] `validate --profile cert-in` enforces the above in CI
-- [ ] JS/Python parity holds for every new emitter (repo invariant)
+- [ ] CERT-In-style unique identifier per component (§3.3.2.2) — done
+- [ ] `--format vex` with the four statuses (7.1.6, 8.4.1.6) — done
+- [ ] `vulndb.json` mapping surfaced in CBOM/VEX (7.1.7, 8.4.1.7) — done
+- [ ] QBOM profile covers all Table 8 elements (§8.3) — done
+- [ ] Signed BOM + digest manifest (5.3.3.2, 5.4) — done
+- [ ] `review` drift command supports the ≥ quarterly cycle (8.4.2.8) — done
+- [ ] `validate --profile cert-in` enforces the above in CI — done
+- [ ] JS/Python parity holds for every new emitter (repo invariant) — done
+      (TestDeepParity + org-metadata case cover CBOM/SPDX/VEX/QBOM/report)
 - [ ] README/docs state exactly which clauses are covered and which are
-      operator responsibilities
+      operator responsibilities — done (docs/cert-in-compliance.md)

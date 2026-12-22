@@ -537,6 +537,15 @@
       fn: function (inv) { return JSON.stringify(CQR.emitCdx(inv, "1.6"), null, 2); } },
     { key: "spdx", label: "SPDX 3.0.1 (crypto extension)", file: "cypqcready.spdx.json",
       fn: function (inv) { return JSON.stringify(CQR.emitSpdx(inv), null, 2); } },
+    { key: "vex", label: "VEX 1.7 (CERT-In §6)", file: "cypqcready.vex.json",
+      fn: function (inv) { return JSON.stringify(CQR.emitVex(inv, "1.7"), null, 2); } },
+    { key: "qbom", label: "QBOM 1.7 (CERT-In Table 8)", file: "cypqcready.qbom.json",
+      fn: function (inv) {
+        // System-level facts are operator metadata; the console export
+        // emits the scaffold with explicit unknowns (see
+        // examples/qbom-meta.example.json for the cypqcready CLI input).
+        return JSON.stringify(CQR.emitQbom(inv, {}, "1.7"), null, 2);
+      } },
     { key: "sarif", label: "SARIF 2.1.0", file: "cypqcready.sarif.json",
       fn: function (inv) { return JSON.stringify(CQR.emitSarif(inv), null, 2); } },
     { key: "report", label: "Readiness report (MD)", file: "cypqcready.report.md",

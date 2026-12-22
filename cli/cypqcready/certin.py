@@ -15,8 +15,6 @@ from __future__ import annotations
 import re
 from urllib.parse import quote
 
-from .util import slugify  # noqa: F401  (re-exported for existing callers)
-
 TOOL_NS = "cypqcready"
 
 # CERT-In Table 9 "Classical security level" is emitted natively; these
@@ -98,6 +96,54 @@ SPDX_BOM_TYPES = ("design", "source", "build", "analyzed", "deployed",
                   "runtime")
 
 BOM_LEVELS = ("top-level", "n-level", "delivery", "transitive", "complete")
+
+# ------------------------------------------------------------- VEX (§6)
+# CERT-In 7.1.6/8.4.1.6 statuses; the guideline's four VEX states are
+# first-class while CycloneDX analysis.state uses its own enum, so both
+# vocabularies travel: cypqcready:vex:status carries the quadruple,
+# analysis.state carries the CycloneDX counterpart (official mapping:
+# affected→exploitable, fixed→resolved, under investigation→in_triage).
+VEX_STATUS_BY_CLASS = {
+    "quantum-vulnerable": "affected",
+    "classical-broken": "affected",
+    "grover-weakened": "affected",
+    "acceptable": "not_affected",
+    "quantum-ready": "not_affected",
+    "hybrid": "not_affected",
+    "material": "under_investigation",
+}
+CDX_ANALYSIS_STATE = {
+    "affected": "exploitable",
+    "fixed": "resolved",
+    "not_affected": "not_affected",
+    "under_investigation": "in_triage",
+}
+
+
+def vex_status(asset: dict, asset_ids: set) -> str:
+    """CERT-In VEX status for one asset. Material assets refine on their
+    parsed public-key algorithm (RSA/EC → affected); the TLS protocol
+    asset is affected whenever it exists (classical key establishment is
+    configured). Deliberately NO affected→fixed upgrade: a replacement
+    primitive present elsewhere in the corpus does not remediate the
+    live usage of the vulnerable asset, and CycloneDX `resolved` would
+    misstate it to VEX consumers (the recommendation field names the
+    replacement instead)."""
+    aid = asset.get("id", "")
+    if aid == "@tls-config":
+        # Classical key establishment is still configured (the protocol
+        # asset exists because TLS config findings fired).
+        return "affected"
+    classification = asset.get("classification", "material")
+    status = VEX_STATUS_BY_CLASS.get(classification, "under_investigation")
+    if status == "under_investigation" and aid in ("@certificate",
+                                                   "@private-key"):
+        parsed = asset.get("cert") or asset.get("key") or {}
+        alg = (parsed.get("algorithm") or "")
+        if alg.startswith(("rsa", "ecdsa", "id-ec", "P-")) \
+                or (aid == "@private-key" and alg):
+            status = "affected"
+    return status
 
 # Unknown-marker mandated fields (§4.2): emitted explicitly rather than
 # omitted, so the checklist in the validator/report is auditable.
@@ -205,6 +251,7 @@ def certin_properties(asset: dict, org: dict | None) -> list[dict]:
     author = org.get("author") or {}
     severity = asset.get("severity")
     status = entry.get("status")
+    vulns = sorted(set(asset.get("vulnerabilityIds") or []))
 
     props = [
         {"name": f"{TOOL_NS}:certin:supplier",
@@ -212,7 +259,9 @@ def certin_properties(asset: dict, org: dict | None) -> list[dict]:
         {"name": f"{TOOL_NS}:certin:license", "value": UNKNOWN},
         {"name": f"{TOOL_NS}:certin:origin", "value": UNKNOWN},
         {"name": f"{TOOL_NS}:certin:dependencies", "value": UNKNOWN},
-        {"name": f"{TOOL_NS}:certin:vulnerabilities", "value": UNKNOWN},
+        {"name": f"{TOOL_NS}:certin:vulnerabilities",
+         "value": ", ".join(vulns) if vulns
+         else "none-mapped-by-vulndb (see data/vulndb.json policy)"},
         {"name": f"{TOOL_NS}:certin:patchStatus",
          "value": patch_status(entry.get("replacement"))},
         {"name": f"{TOOL_NS}:certin:releaseDate", "value": UNKNOWN},

@@ -25,6 +25,20 @@ standards. All attribution requirements are honored here.
 - NIST FIPS 203/204/205: parameter set names and security categories.
 - NIST material is not subject to copyright in the United States.
 
+## Vulnerability map (`data/vulndb.json`)
+
+- CVE identifiers, descriptions, and applicability conditions reference
+  the National Vulnerability Database (NVD), https://nvd.nist.gov —
+  U.S. Government work, not subject to copyright. Each entry cites its
+  NVD record URL in the data file. The curation (which entries ship, the
+  condition text, and severity phrasing) is this project's own; entries
+  cover only long-established, algorithm-conditional vulnerabilities.
+- CERT-In "Technical Guidelines on | SBOM | QBOM & CBOM | AIBOM | HBOM |"
+  v2.0 (09.07.2025): clause references (§, Table numbers) in
+  `data/certin-map.json` and the report output. Indian Computer Emergency
+  Response Team, MeitY, Government of India — referenced, not
+  redistributed. https://www.cert-in.org.in/
+
 ## Standards referenced (not redistributed)
 
 - CycloneDX 1.7 (and 1.6) JSON schema — OWASP Foundation, Apache-2.0.

@@ -15,3 +15,5 @@
 bca5b2394785550259c52ef50073e8822c5f1e5b:cli/tests/test_engine.py:private-key:156
 bca5b2394785550259c52ef50073e8822c5f1e5b:console/js/demo-data.js:private-key:4
 bca5b2394785550259c52ef50073e8822c5f1e5b:examples/demo-app/secrets/legacy_server.key:private-key:1
+7c29a7ae5c389f338d7aa7bda4c17aa4d439fa48:console/js/demo-data.js:private-key:4
+# added 2026-12-22: same synthetic demo-key fixture re-landed in commit 7c29a7a (regenerated per the instructions above)

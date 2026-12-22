@@ -46,3 +46,7 @@ def load_registry() -> dict:
 
 def load_rules() -> dict:
     return _json.loads((PKG_DATA / "rules.json").read_text(encoding="utf-8"))
+
+
+def load_vulndb() -> dict:
+    return _json.loads((PKG_DATA / "vulndb.json").read_text(encoding="utf-8"))

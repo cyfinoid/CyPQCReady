@@ -282,9 +282,9 @@ class TestDeepParity:
         sys.path.insert(0, str(REPO / "cli"))
         from cypqcready import emit_cdx, emit_report, emit_sarif, emit_spdx
         from cypqcready.engine import Engine
-        from cypqcready import load_registry, load_rules
+        from cypqcready import load_registry, load_rules, load_vulndb
 
-        engine = Engine(load_registry(), load_rules())
+        engine = Engine(load_registry(), load_rules(), load_vulndb())
         # Recreate the exact corpus on disk so Python exercises scan_root
         # (the mirror of the browser's scanFiles).
         corpus = tmp_path / "corpus"
@@ -333,7 +333,7 @@ class TestDeepParity:
         }
         bom = {"level": "complete", "class": "source"}
         page.goto(_uri("index.html"))
-        js_state = page.evaluate("""([org, bom]) => {
+        js_state = page.evaluate("""([org, bom, qbomMeta]) => {
           const engine = window.CQR.boot().engine;
           const scan = engine.scanFiles(window.CQR_DEMO.files);
           scan.stats.target = "parity-corpus";
@@ -342,16 +342,22 @@ class TestDeepParity:
           return {
             cdx17: window.CQR.emitCdx(inv, "1.7"),
             spdx: window.CQR.emitSpdx(inv),
+            vex: window.CQR.emitVex(inv, "1.7"),
+            qbom: window.CQR.emitQbom(inv, qbomMeta, "1.7"),
             report: window.CQR.emitReport(inv),
           };
-        }""", [org, bom])
+        }""", [org, bom, {
+            "modelName": "Q-Stack 9000", "version": "2.0.1",
+            "vendorOrigin": "Example Quantum Systems",
+            "hardware": "QPU + cryostat",
+        }])
 
         sys.path.insert(0, str(REPO / "cli"))
         from cypqcready import emit_cdx, emit_report, emit_spdx
         from cypqcready.engine import Engine
-        from cypqcready import load_registry, load_rules
+        from cypqcready import load_registry, load_rules, load_vulndb
 
-        engine = Engine(load_registry(), load_rules())
+        engine = Engine(load_registry(), load_rules(), load_vulndb())
         demo = json.loads((REPO / "console" / "js" / "demo-data.js")
                           .read_text(encoding="utf-8")
                           .split("window.CQR_DEMO = ", 1)[1]
@@ -365,9 +371,17 @@ class TestDeepParity:
         stats["target"] = "parity-corpus"
         inv = engine.build_inventory(findings, stats, FIXED_NOW,
                                      org=org, bom=bom)
+        from cypqcready import emit_qbom, emit_vex
+        qbom_meta = {
+            "modelName": "Q-Stack 9000", "version": "2.0.1",
+            "vendorOrigin": "Example Quantum Systems",
+            "hardware": "QPU + cryostat",
+        }
         py = {
             "cdx17": emit_cdx.emit(inv, "1.7"),
             "spdx": emit_spdx.emit(inv),
+            "vex": emit_vex.emit(inv, "1.7"),
+            "qbom": emit_qbom.emit(inv, qbom_meta, "1.7"),
             "report": emit_report.emit(inv),
         }
         js = {}
@@ -378,6 +392,8 @@ class TestDeepParity:
                 js[key] = value
         assert py["cdx17"] == js["cdx17"], "CycloneDX 1.7 differs (org)"
         assert py["spdx"] == js["spdx"], "SPDX differs (org)"
+        assert py["vex"] == js["vex"], "VEX differs (org)"
+        assert py["qbom"] == js["qbom"], "QBOM differs (org)"
         assert py["report"] == js["report"], "report differs (org)"
         # The org metadata must actually surface in the outputs.
         assert any(p["name"] == "cypqcready:certin:uniqueIdentifier"

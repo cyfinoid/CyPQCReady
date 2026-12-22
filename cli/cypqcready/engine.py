@@ -99,9 +99,11 @@ ROADMAP = [
 class Engine:
     """Rule-driven scan engine over an algorithm registry."""
 
-    def __init__(self, registry: dict, rules: dict):
+    def __init__(self, registry: dict, rules: dict, vulndb: dict | None = None):
         self.registry = registry
         self.rules = rules
+        self.vulndb = vulndb or {"entries": []}
+        self._vuln_suite_res: dict = {}
         self.algorithms = {a["id"]: a for a in registry["algorithms"]}
         # Alias keys are normalized the same way as lookup text (strip
         # [-_ ], lowercase) so "hmac-sha1" and "hmacsha1" behave alike.
@@ -300,8 +302,47 @@ class Engine:
                 tls_versions = tls_versions_in(line)
             if tls_versions:
                 finding["tlsVersions"] = tls_versions
+            # CERT-In 7.1.7 / 8.4.1.7: attach the curated vulndb CVEs whose
+            # conditions this finding actually matches (algorithm prefix,
+            # TLS version, cipher-suite token). Advisory context only —
+            # each entry's condition text travels with it.
+            vulns = self.match_vulndb(
+                algorithm=algorithm,
+                tls_versions=tls_versions or [],
+                suite_text=(finding.get("cipherSuite") or "") + " " + match_text,
+            )
+            if vulns:
+                finding["vulnerabilityIds"] = vulns
             findings.append(finding)
         return findings
+
+    def match_vulndb(self, algorithm: str | None, tls_versions: list,
+                     suite_text: str) -> list[str]:
+        """Vulndb entry ids whose condition matches this finding, in the
+        data file's (curated) order. suite_text = suite token + match."""
+        matched: list[str] = []
+        cache = self._vuln_suite_res
+        for entry in self.vulndb.get("entries", []):
+            hit = False
+            prefixes = entry.get("algorithmPrefixes") or []
+            if algorithm and any(algorithm.startswith(p) for p in prefixes):
+                hit = True
+            if not hit and entry.get("tlsVersions") \
+                    and set(entry["tlsVersions"]) & set(tls_versions):
+                hit = True
+            if not hit and entry.get("suiteRegex"):
+                pattern = cache.get(entry["id"])
+                if pattern is None:
+                    try:
+                        pattern = re.compile(entry["suiteRegex"])
+                    except re.error:
+                        pattern = False
+                    cache[entry["id"]] = pattern
+                if pattern and pattern.search(suite_text):
+                    hit = True
+            if hit:
+                matched.append(entry["id"])
+        return matched
 
     def scan_text(self, file: str, text: str, kind: str) -> list[dict]:
         findings: list[dict] = []
@@ -442,6 +483,7 @@ class Engine:
                 "id": key, "occurrences": 0, "files": set(),
                 "maxSeverity": "info", "findingIds": [],
                 "roles": set(), "versions": set(), "suites": set(),
+                "vulnerabilityIds": set(),
             })
             g["occurrences"] += 1
             g["files"].add(f["file"])
@@ -450,6 +492,8 @@ class Engine:
                 g["roles"].add(f["role"])
             if f.get("tlsVersions"):
                 g["versions"].update(f["tlsVersions"])
+            if f.get("vulnerabilityIds"):
+                g["vulnerabilityIds"].update(f["vulnerabilityIds"])
             # Table 9 protocols: cipher suites belong to the protocol
             # asset, even when the finding itself groups by algorithm
             # (e.g. an AES-128-GCM suite token in a cipher list). A
@@ -466,6 +510,7 @@ class Engine:
                             "files": set(), "maxSeverity": "info",
                             "findingIds": [], "roles": set(),
                             "versions": set(), "suites": set(),
+                            "vulnerabilityIds": set(),
                         }
                     tg["suites"].add(f["cipherSuite"])
                     tg["occurrences"] += 1
@@ -494,6 +539,7 @@ class Engine:
                 "files": sorted(g["files"]),
                 "findingIds": g["findingIds"],
                 "roles": sorted(g["roles"]),
+                "vulnerabilityIds": sorted(g["vulnerabilityIds"]),
             }
             if entry:
                 asset.update({
@@ -630,6 +676,9 @@ class Engine:
             "findings": findings,
             "roadmap": self.build_roadmap(findings),
             "timeline": self.registry.get("ir8547Timeline", []),
+            # Curated vulndb (CERT-In 7.1.7/8.4.1.7) — carried so emitters
+            # stay pure functions of the inventory. Synced by sync_data.
+            "vulndb": self.vulndb,
         }
 
 

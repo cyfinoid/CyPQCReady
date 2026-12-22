@@ -1,0 +1,10 @@
+{
+  "modelName": "Example Quantum System",
+  "version": "1.0.0",
+  "vendorOrigin": "Example Quantum Systems (City, Country)",
+  "licenseInformation": "Proprietary",
+  "communicationProtocol": "TLS 1.3 over gRPC",
+  "hardware": "QPU model, control electronics, cryostat",
+  "softwareDependencies": "control SDK x.y, driver z",
+  "environmentalImpact": "approximate power draw / cooling notes"
+}

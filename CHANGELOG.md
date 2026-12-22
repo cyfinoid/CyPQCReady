@@ -12,6 +12,23 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Added
 
+- **CERT-In v2.0 Phase 2 — VEX, vulndb, QBOM, signing, quarterly review.**
+  `cypqcready scan --format vex` emits one VEX statement per crypto asset
+  with the CERT-In statuses (§6/7.1.6: not affected / affected / fixed /
+  under investigation; CycloneDX `analysis.state` carries the mapped
+  enum, the guideline vocabulary rides on `cypqcready:vex:status`).
+  New curated offline `data/vulndb.json` (12 algorithm-conditional CVEs
+  with explicit applicability conditions + NVD references) maps onto
+  findings/assets and surfaces as the CycloneDX `vulnerabilities`
+  section (7.1.7/8.4.1.7). `--format qbom --qbom-meta qbom.json` emits a
+  CERT-In Table 8 quantum-system profile with the auto-filled Table 9
+  asset list (operator facts unknown-marked). `cypqcready sign` attaches
+  a SHA-256 digest manifest plus an optional openssl detached signature
+  (5.3.3.2/§5.4). `cypqcready review --previous X --current Y` diffs two
+  CBOMs with days-to-IR-8547-deadline and exits 2 on regressions
+  (8.4.2.8 quarterly gate). `selftest` validates vulndb integrity.
+  Console parity extended: VEX/QBOM emitters mirrored in `core.js` and
+  offered in the Export tab. Guide: `docs/cert-in-compliance.md`.
 - **CERT-In v2.0 CBOM conformance (Phase 0 + Phase 1)** — the tool now
   emits the CERT-In Table 5 §4.2 SBOM data fields on every crypto asset
   (supplier, patch status, EOL date derived from IR 8547 deadlines,

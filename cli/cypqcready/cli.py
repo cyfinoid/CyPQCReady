@@ -9,16 +9,20 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as _dt
+import hashlib
 import io
 import json
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 from contextlib import redirect_stdout
 
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
-from . import emit_cdx, emit_report, emit_sarif, emit_spdx
+from . import emit_cdx, emit_qbom, emit_report, emit_sarif, emit_spdx, emit_vex
 from . import semgrep_import, validate as _validate
 from . import config as _config
 from .engine import Engine, SEVERITY_ORDER
@@ -45,8 +49,8 @@ def _now_iso(now: str | None) -> str:
 
 
 def _build_engine() -> Engine:
-    from . import load_registry, load_rules
-    return Engine(load_registry(), load_rules())
+    from . import load_registry, load_rules, load_vulndb
+    return Engine(load_registry(), load_rules(), load_vulndb())
 
 
 def _load_org_config(args, target: str | None = None) -> tuple[dict, dict]:
@@ -63,17 +67,25 @@ def _load_org_config(args, target: str | None = None) -> tuple[dict, dict]:
             bom_level=getattr(args, "bom_level", None),
             bom_class=getattr(args, "bom_class", None),
         )
+        args.qbom_meta_loaded = emit_qbom.load_qbom_meta(
+            getattr(args, "qbom_meta", None))
     except _config.ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
         raise SystemExit(1)
     return cfg.get("org", {}), cfg.get("bom", {})
 
 
-def _format_doc(inventory: dict, fmt: str, cdx_version: str):
+def _format_doc(inventory: dict, fmt: str, cdx_version: str,
+                qbom_meta: dict | None = None):
     if fmt == "json":
         return json.dumps(inventory, indent=2, ensure_ascii=False) + "\n"
     if fmt == "cbom":
         return json.dumps(emit_cdx.emit(inventory, cdx_version), indent=2) + "\n"
+    if fmt == "vex":
+        return json.dumps(emit_vex.emit(inventory, cdx_version), indent=2) + "\n"
+    if fmt == "qbom":
+        return json.dumps(
+            emit_qbom.emit(inventory, qbom_meta, cdx_version), indent=2) + "\n"
     if fmt == "spdx":
         return json.dumps(emit_spdx.emit(inventory), indent=2) + "\n"
     if fmt == "sarif":
@@ -83,7 +95,7 @@ def _format_doc(inventory: dict, fmt: str, cdx_version: str):
     raise ValueError(f"unsupported format {fmt!r}")
 
 
-FORMATS = ("table", "json", "cbom", "spdx", "sarif", "report")
+FORMATS = ("table", "json", "cbom", "vex", "qbom", "spdx", "sarif", "report")
 
 
 def _print_table(inventory: dict, color: bool = True) -> None:
@@ -158,7 +170,9 @@ def _emit_outputs(args, inventory: dict) -> list[tuple[str, str]]:
             continue
         outputs.append((f"cypqcready.{fmt}"
                         if fmt != "cbom" else f"cypqcready.cyclonedx-{args.cdx}.json",
-                        _format_doc(inventory, fmt, args.cdx)))
+                        _format_doc(inventory, fmt, args.cdx,
+                                    getattr(args, 'qbom_meta_loaded',
+                                            None))))
     return outputs
 
 
@@ -192,7 +206,9 @@ def cmd_scan(args) -> int:
                 if not args.quiet:
                     _print_table(inventory, color=not args.no_color)
             else:
-                sys.stdout.write(_format_doc(inventory, fmt, args.cdx))
+                sys.stdout.write(_format_doc(
+                    inventory, fmt, args.cdx,
+                    getattr(args, 'qbom_meta_loaded', None)))
     # (stdout carries exactly the requested formats; summaries go to stderr
     #  only via policy messages)
 
@@ -238,7 +254,9 @@ def cmd_import_semgrep(args) -> int:
             if fmt == "table":
                 _print_table(inventory, color=not args.no_color)
             else:
-                sys.stdout.write(_format_doc(inventory, fmt, args.cdx))
+                sys.stdout.write(_format_doc(
+                    inventory, fmt, args.cdx,
+                    getattr(args, 'qbom_meta_loaded', None)))
     if args.fail_on:
         threshold = SEV_RANK[args.fail_on]
         breaches = [f for f in inventory["findings"]
@@ -269,6 +287,221 @@ def cmd_validate(args) -> int:
             print(f"  - {issue}")
         return 1
     print(f"OK: {args.file} is a structurally valid {kind} document")
+    return 0
+
+
+def _find_openssl() -> str | None:
+    """Injectable openssl lookup (tests monkeypatch this; absence-case
+    tested per the repo's hermeticity guidance)."""
+    return shutil.which("openssl")
+
+
+def cmd_sign(args) -> int:
+    """CERT-In 5.3.3.2 / Table 8 Attestations: attach a SHA-256 digest
+    manifest to a BOM document, optionally plus a detached signature via
+    the openssl CLI (only when available; graceful digest-only fallback).
+    """
+    path = pathlib.Path(args.file)
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    attestation = {
+        "document": path.name,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "algorithm": "SHA-256",
+        "tool": f"{TOOL_NAME} {__version__}",
+        "created": _now_iso(args.now),
+    }
+    if args.sign_key:
+        openssl = _find_openssl()
+        if not openssl:
+            print("warning: openssl not found — writing digest-only "
+                  "attestation (install openssl or point PATH at it to "
+                  "add a detached signature)", file=sys.stderr)
+        else:
+            try:
+                proc = subprocess.run(
+                    [openssl, "dgst", "-sha256", "-sign", args.sign_key,
+                     str(path)],
+                    capture_output=True, timeout=60, check=True)
+            except subprocess.CalledProcessError as e:
+                detail = (e.stderr or b"").decode(errors="replace").strip()
+                print(f"warning: openssl signing failed "
+                      f"({detail or e}) — writing digest-only "
+                      f"attestation", file=sys.stderr)
+            except (subprocess.TimeoutExpired, OSError) as e:
+                print(f"warning: openssl signing failed ({e}) — writing "
+                      f"digest-only attestation", file=sys.stderr)
+            else:
+                attestation["signature"] = {
+                    "algorithm": "detached (openssl dgst -sha256)",
+                    "value": base64.b64encode(proc.stdout).decode("ascii"),
+                    "keyId": pathlib.Path(args.sign_key).name,
+                }
+    out = pathlib.Path(args.out) if args.out else \
+        pathlib.Path(str(path) + ".attestation.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(attestation, indent=2) + "\n",
+                   encoding="utf-8")
+    print(f"wrote {out}", file=sys.stderr)
+    return 0
+
+
+# CBOM properties carry the human status labels (emit_cdx._STATUS_LABEL),
+# so the review gate ranks/deadlines by label. Keys mirror that table.
+_STATUS_LABEL_RANK = {
+    "NIST-approved": 0,
+    "NIST-approved (with caveats)": 1,
+    "pending standardization": 2,
+    "not a NIST standard": 2,
+    "deprecated after 2030, disallowed after 2035 (IR 8547)": 3,
+    "disallowed in 2030 (IR 8547 112-bit symmetric)": 4,
+    "deprecated by NIST": 5,
+    "disallowed by NIST": 6,
+    "classically broken": 7,
+}
+_DEADLINE_BY_LABEL = {
+    "deprecated after 2030, disallowed after 2035 (IR 8547)": "2035-12-31",
+    "disallowed in 2030 (IR 8547 112-bit symmetric)": "2030-12-31",
+}
+
+
+def _load_cbom(path: str) -> tuple[dict | None, str | None]:
+    try:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        return None, f"cannot read {path}: {e}"
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError as e:
+        return None, f"{path}: invalid JSON: {e}"
+    if not isinstance(doc, dict) or \
+            doc.get("bomFormat") not in ("CycloneDX", "CBOM"):
+        return None, f"{path}: not a CycloneDX CBOM document"
+    return doc, None
+
+
+def cmd_review(args) -> int:
+    """CERT-In 8.4.2.8 / 7.1.15: quarterly review gate. Diff two CBOMs,
+    report drift and days-to-IR-8547-deadline; exit 2 on regressions."""
+    previous, err = _load_cbom(args.previous)
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    current, err = _load_cbom(args.current)
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+
+    def summarize(doc: dict) -> dict:
+        out = {}
+        for comp in doc.get("components") or []:
+            props = {p.get("name"): str(p.get("value", ""))
+                     for p in comp.get("properties") or []}
+            out[comp.get("bom-ref") or comp.get("name", "?")] = {
+                "name": comp.get("name", "?"),
+                "classification": props.get("cypqcready:classification",
+                                            "unknown"),
+                "status": props.get("cypqcready:status", ""),
+            }
+        return out
+
+    prev, curr = summarize(previous), summarize(current)
+    now_raw = _now_iso(args.now) or ""
+    today = now_raw[:10] if now_raw else _dt.date.today().isoformat()
+    try:
+        _dt.date.fromisoformat(today)
+    except ValueError:
+        print(f"error: --now must be ISO-8601 (got {args.now!r})",
+              file=sys.stderr)
+        return 1
+    lines = [f"# CERT-In quarterly review — {today}", "",
+             f"- previous: `{args.previous}` "
+             f"({(previous.get('metadata') or {}).get('timestamp', '?')})",
+             f"- current : `{args.current}` "
+             f"({(current.get('metadata') or {}).get('timestamp', '?')})",
+             ""]
+
+    added = [r for r in curr if r not in prev]
+    removed = [r for r in prev if r not in curr]
+    changed = [r for r in curr if r in prev and curr[r] != prev[r]]
+    lines.append(f"## Drift ({len(added)} added, {len(removed)} removed, "
+                 f"{len(changed)} changed)")
+    lines.append("")
+    for r in sorted(added):
+        lines.append(f"- **added** {curr[r]['name']} "
+                     f"({curr[r]['classification']})")
+    for r in sorted(removed):
+        lines.append(f"- **removed** {prev[r]['name']} "
+                     f"({prev[r]['classification']})")
+    for r in sorted(changed):
+        lines.append(f"- **changed** {curr[r]['name']}: "
+                     f"{prev[r]['classification']}/{prev[r]['status']} → "
+                     f"{curr[r]['classification']}/{curr[r]['status']}")
+    lines.append("")
+
+    lines.append("## Days to IR 8547 deadlines (current CBOM)")
+    lines.append("")
+    deadline_rows = []
+    for r, info in sorted(curr.items(), key=lambda kv: kv[1]["name"]):
+        deadline = _DEADLINE_BY_LABEL.get(info["status"])
+        if deadline:
+            days = (_dt.date.fromisoformat(deadline)
+                    - _dt.date.fromisoformat(today)).days
+            deadline_rows.append((info["name"], deadline, days))
+    if deadline_rows:
+        lines.append("| Asset | Disallow-by | Days left |")
+        lines.append("|---|---|---:|")
+        for name, deadline, days in deadline_rows:
+            lines.append(f"| {name} | {deadline} | {days} |")
+    else:
+        lines.append("_No assets carry an IR 8547 disallow deadline._")
+    lines.append("")
+
+    regressions = []
+    for r in added:
+        info = curr[r]
+        if info["classification"] in ("quantum-vulnerable",
+                                      "classical-broken", "grover-weakened"):
+            regressions.append(f"new vulnerable asset: {info['name']} "
+                               f"({info['classification']})")
+    for r in changed:
+        before, after = prev[r], curr[r]
+        old_rank = _STATUS_LABEL_RANK.get(before["status"], 0)
+        new_rank = _STATUS_LABEL_RANK.get(after["status"], 0)
+        if new_rank > old_rank:
+            regressions.append(f"status regression: {after['name']} "
+                               f"{before['status'] or '-'} → "
+                               f"{after['status'] or '-'}")
+    if regressions:
+        lines.append(f"## Regressions ({len(regressions)})")
+        lines.append("")
+        for reg in regressions:
+            lines.append(f"- {reg}")
+        lines.append("")
+        report = "\n".join(lines)
+        if args.out:
+            pathlib.Path(args.out).write_text(report + "\n",
+                                              encoding="utf-8")
+            print(f"wrote {args.out}", file=sys.stderr)
+        else:
+            sys.stdout.write(report + "\n")
+        print(f"policy: {len(regressions)} regression(s) since previous "
+              f"review — failing (exit 2)", file=sys.stderr)
+        return 2
+
+    lines.append("## Regressions")
+    lines.append("")
+    lines.append("_None._ Quarterly review passes (exit 0). "
+                 "Recurrence: at least quarterly per CERT-In 8.4.2.8.")
+    report = "\n".join(lines)
+    if args.out:
+        pathlib.Path(args.out).write_text(report + "\n", encoding="utf-8")
+        print(f"wrote {args.out}", file=sys.stderr)
+    else:
+        sys.stdout.write(report + "\n")
     return 0
 
 
@@ -306,6 +539,25 @@ def cmd_selftest(_args) -> int:
             print(f"rules: {rule['id']} missing/invalid role "
                   f"{rule.get('role')!r}")
             ok = False
+    # Vulnerability map entries (CERT-In 7.1.7/8.4.1.7) need id + condition
+    # + reference and at least one matcher.
+    for entry in engine.vulndb.get("entries", []):
+        for field in ("id", "condition", "severity", "note", "ref"):
+            if field not in entry:
+                print(f"vulndb: entry {entry.get('id', '?')!r} missing "
+                      f"{field}")
+                ok = False
+        if not any(k in entry for k in ("algorithmPrefixes", "tlsVersions",
+                                        "suiteRegex")):
+            print(f"vulndb: entry {entry.get('id', '?')!r} has no matcher")
+            ok = False
+        if entry.get("suiteRegex"):
+            try:
+                re.compile(entry["suiteRegex"])
+            except re.error as e:
+                print(f"vulndb: {entry['id']} suiteRegex fails to compile: "
+                      f"{e}")
+                ok = False
     from .engine import ANALYZERS
     for rule in engine.rules["rules"]:
         if rule.get("analyzer") and rule["analyzer"] not in ANALYZERS:
@@ -373,6 +625,9 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--bom-class", default=None,
                         choices=list(_config.BOM_CLASSES),
                         help="CERT-In §3.2 SBOM classification (default analyzed)")
+    common.add_argument("--qbom-meta", default=None, dest="qbom_meta",
+                        help="path to qbom.json quantum-system metadata "
+                             "(CERT-In Table 8; enables --format qbom)")
     common.add_argument("--no-color", action="store_true",
                         help="disable ANSI colors in table output")
     common.add_argument("--quiet", action="store_true",
@@ -395,6 +650,31 @@ def build_parser() -> argparse.ArgumentParser:
                             "conformance (Table 5 data fields, Table 9 "
                             "crypto-asset elements)")
 
+    p_sign = sub.add_parser(
+        "sign", help="attach a SHA-256 digest manifest (CERT-In "
+                     "5.3.3.2/§5.4 attestation); optional detached "
+                     "signature when openssl and --sign-key are available")
+    p_sign.add_argument("file")
+    p_sign.add_argument("--sign-key", default=None,
+                        help="private key PEM for a detached signature "
+                             "(requires openssl on PATH)")
+    p_sign.add_argument("--out", default=None,
+                        help="attestation path (default: <file>.attestation.json)")
+    p_sign.add_argument("--now", default=None, dest="now",
+                        help="override timestamp (ISO-8601) for deterministic output")
+
+    p_rev = sub.add_parser(
+        "review", help="quarterly review gate (CERT-In 8.4.2.8): diff two "
+                       "CBOMs, report drift + days to IR 8547 deadlines; "
+                       "exit 2 on regressions")
+    p_rev.add_argument("--previous", required=True,
+                       help="previous CBOM (e.g. last quarter's)")
+    p_rev.add_argument("--current", required=True, help="current CBOM")
+    p_rev.add_argument("--out", default=None, help="write the report to a file")
+    p_rev.add_argument("--now", default=None, dest="now",
+                       help="override date (YYYY-MM-DD prefix used) for "
+                            "deterministic output")
+
     sub.add_parser("selftest", help="verify registry/rules integrity")
 
     return ap
@@ -406,6 +686,8 @@ def main(argv: list[str] | None = None) -> int:
         "scan": cmd_scan,
         "import-semgrep": cmd_import_semgrep,
         "validate": cmd_validate,
+        "sign": cmd_sign,
+        "review": cmd_review,
         "selftest": cmd_selftest,
     }
     return handlers[args.command](args)

@@ -7,6 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    import jsonschema  # noqa: F401
+    HAVE_JSONSCHEMA = True
+except ImportError:
+    HAVE_JSONSCHEMA = False
+
 from cypqcready import asn1min, certin, config as config_mod
 from cypqcready import load_registry, load_rules
 from cypqcready import emit_cdx, emit_report, emit_spdx
@@ -29,7 +35,8 @@ BOM = {"level": "complete", "class": "source"}
 
 
 def make_inventory(org=None, bom=None):
-    eng = Engine(load_registry(), load_rules())
+    from cypqcready import load_vulndb
+    eng = Engine(load_registry(), load_rules(), load_vulndb())
     findings, stats = eng.scan_root(str(DEMO))
     return eng, eng.build_inventory(findings, stats, NOW, org=org, bom=bom)
 
@@ -553,6 +560,372 @@ class TestReportCertinSection(unittest.TestCase):
         _, inv = make_inventory(None, None)
         md = emit_report.emit(inv)
         self.assertIn("--supplier", md)
+
+
+class TestVulndbMapping(unittest.TestCase):
+    def setUp(self):
+        from cypqcready import load_vulndb
+        eng = Engine(load_registry(), load_rules(), load_vulndb())
+        findings, stats = eng.scan_root(str(DEMO))
+        self.inv = eng.build_inventory(findings, stats, NOW,
+                                       org=ORG, bom=BOM)
+
+    def test_algorithm_conditioned_attachments(self):
+        by_id = {a["id"]: a for a in self.inv["assets"]}
+        self.assertIn("CVE-2017-15361", by_id["RSA-1024"]["vulnerabilityIds"])
+        self.assertIn("CVE-2008-0166", by_id["RSA-1024"]["vulnerabilityIds"])
+        self.assertIn("CVE-2016-2183", by_id["3DES-TDEA"]["vulnerabilityIds"])
+        self.assertIn("CVE-2013-2564", by_id["RC4"]["vulnerabilityIds"])
+        self.assertIn("CVE-2020-0601", by_id["ECDH-X25519"]["vulnerabilityIds"])
+        # A pure PQ KEM must not attract classical CVEs (the vulndb has no
+        # PQC-keyed entries).
+        self.assertEqual(by_id["ML-KEM-768"]["vulnerabilityIds"], [])
+        # Logjam is finite-field-DH only: the anchored DHE regex must not
+        # match inside ECDHE tokens, and EC assets must stay clean.
+        for aid in ("ECDH-Generic", "ECDH-X25519", "ECDH-P256",
+                    "ECDSA-Generic", "ECDSA-P256"):
+            self.assertNotIn("CVE-2015-4000",
+                             by_id[aid]["vulnerabilityIds"], aid)
+        self.assertIn("CVE-2015-4000",
+                      by_id["FFDH-1024"]["vulnerabilityIds"])
+
+    def test_tls_version_conditioned(self):
+        by_id = {a["id"]: a for a in self.inv["assets"]}
+        self.assertIn("CVE-2014-3566", by_id["@tls-config"]["vulnerabilityIds"])
+
+    def test_cbom_vulnerabilities_section(self):
+        doc = emit_cdx.emit(self.inv, "1.7")
+        vulns = doc["vulnerabilities"]
+        ids = {v["id"] for v in vulns}
+        self.assertIn("CVE-2017-15361", ids)
+        roca = next(v for v in vulns if v["id"] == "CVE-2017-15361")
+        self.assertTrue(any(a["ref"] == "cqr:crypto:rsa-1024"
+                            for a in roca["affects"]))
+        self.assertTrue(all(v["source"]["name"] == "NVD" for v in vulns))
+        refs = {c["bom-ref"] for c in doc["components"]}
+        for v in vulns:
+            for a in v["affects"]:
+                self.assertIn(a["ref"], refs)
+
+    def test_certin_property_lists_mapped_cves(self):
+        rsa = next(a for a in self.inv["assets"] if a["id"] == "RSA-1024")
+        props = {p["name"]: p["value"]
+                 for p in certin.certin_properties(rsa, ORG)}
+        self.assertIn("CVE-2017-15361",
+                      props["cypqcready:certin:vulnerabilities"])
+
+    def test_unmapped_assets_are_explicit(self):
+        mlkem = next(a for a in self.inv["assets"] if a["id"] == "ML-KEM-768")
+        props = {p["name"]: p["value"]
+                 for p in certin.certin_properties(mlkem, ORG)}
+        self.assertIn("none-mapped", props["cypqcready:certin:vulnerabilities"])
+
+
+class TestVexEmitter(unittest.TestCase):
+    def setUp(self):
+        from cypqcready import load_vulndb, emit_vex
+        eng = Engine(load_registry(), load_rules(), load_vulndb())
+        findings, stats = eng.scan_root(str(DEMO))
+        self.inv = eng.build_inventory(findings, stats, NOW, org=ORG,
+                                       bom=BOM)
+        self.emit_vex = emit_vex
+        self.doc = emit_vex.emit(self.inv, "1.7")
+
+    def _statement(self, bom_ref):
+        return next(v for v in self.doc["vulnerabilities"]
+                    if v.get("bom-ref") == bom_ref)
+
+    def _status(self, statement):
+        return next(p["value"] for p in statement["properties"]
+                    if p["name"] == "cypqcready:vex:status")
+
+    def test_four_cert_in_statuses_present(self):
+        statuses = {self._status(v) for v in self.doc["vulnerabilities"]
+                    if v.get("analysis")}
+        # "fixed" is deliberately NOT emitted: a replacement primitive in
+        # the corpus does not remediate the live vulnerable usage, and
+        # CycloneDX "resolved" would misstate it to VEX consumers.
+        self.assertEqual(statuses, {"affected", "not_affected",
+                                    "under_investigation"})
+        self.assertNotIn("fixed", statuses)
+
+    def test_cdx_analysis_state_mapping(self):
+        md5 = self._statement("cqr:vex:md5")
+        self.assertEqual(self._status(md5), "affected")
+        self.assertEqual(md5["analysis"]["state"], "exploitable")
+        mlkem = self._statement("cqr:vex:ml-kem-768")
+        self.assertEqual(self._status(mlkem), "not_affected")
+        self.assertEqual(mlkem["analysis"]["state"], "not_affected")
+
+    def test_affected_assets_name_their_replacement(self):
+        md5 = self._statement("cqr:vex:md5")
+        self.assertEqual(md5["recommendation"], "SHA-384")
+        self.assertEqual(md5["analysis"]["state"], "exploitable")
+
+    def test_tls_config_is_affected(self):
+        tls = self._statement("cqr:vex:tls-config")
+        self.assertEqual(self._status(tls), "affected")
+        self.assertIn("X25519MLKEM768", tls["recommendation"])
+
+    def test_material_refines_on_parsed_key(self):
+        cert_stmt = self._statement("cqr:vex:certificate")
+        # The demo cert parses as RSA-2048 → quantum-affected, not
+        # under_investigation.
+        self.assertEqual(self._status(cert_stmt), "affected")
+
+    def test_affects_refs_resolve(self):
+        refs = {c["bom-ref"] for c in self.doc["components"]}
+        for v in self.doc["vulnerabilities"]:
+            for a in v.get("affects") or []:
+                self.assertIn(a["ref"], refs)
+
+    def test_deterministic(self):
+        self.assertEqual(self.emit_vex.emit(self.inv, "1.7"),
+                         self.emit_vex.emit(self.inv, "1.7"))
+
+    @unittest.skipUnless(HAVE_JSONSCHEMA, "jsonschema not installed")
+    def test_official_schema_validation(self):
+        import tempfile
+        from jsonschema import Draft7Validator, RefResolver
+        cache = Path(tempfile.gettempdir()) / "cqr-cdx-schemas"
+        cache.mkdir(exist_ok=True)
+        try:
+            schema = json.loads((cache / "bom-1.7.schema.json").read_text(
+                encoding="utf-8"))
+            defs = json.loads(
+                (cache / "cryptography-defs.schema.json").read_text(
+                    encoding="utf-8"))
+            spdx = json.loads((cache / "spdx.schema.json").read_text(
+                encoding="utf-8"))
+            jsf = json.loads((cache / "jsf-0.82.schema.json").read_text(
+                encoding="utf-8"))
+        except OSError:
+            self.skipTest("CycloneDX schemas not cached (offline)")
+        store = {
+            "http://cyclonedx.org/schema/cryptography-defs.schema.json": defs,
+            "http://cyclonedx.org/schema/spdx.schema.json": spdx,
+            "http://cyclonedx.org/schema/jsf-0.82.schema.json": jsf,
+            schema.get("$id", ""): schema,
+        }
+        errors = sorted(Draft7Validator(
+            schema, resolver=RefResolver.from_schema(schema, store=store)
+        ).iter_errors(self.doc), key=lambda e: str(e.path))
+        self.assertEqual(errors, [], "; ".join(
+            f"{list(e.absolute_path)}: {e.message}" for e in errors[:5]))
+
+
+class TestQbomEmitter(unittest.TestCase):
+    META = {
+        "modelName": "Q-Stack 9000",
+        "version": "2.0.1",
+        "vendorOrigin": "Example Quantum Systems",
+        "licenseInformation": "Proprietary",
+        "communicationProtocol": "TLS 1.3 over gRPC",
+        "hardware": "QPU + cryostat",
+        "softwareDependencies": "qstack-sdk 3.1",
+        "environmentalImpact": "~25 kW",
+    }
+
+    def test_table8_elements_present(self):
+        from cypqcready import emit_qbom
+        _, inv = make_inventory(ORG, BOM)
+        doc = emit_qbom.emit(inv, self.META, "1.7")
+        system = doc["metadata"]["component"]
+        self.assertEqual(system["type"], "device")
+        self.assertEqual(system["name"], "Q-Stack 9000")
+        self.assertEqual(system["version"], "2.0.1")
+        names = {p["name"]: p["value"] for p in system["properties"]}
+        for element, value in self.META.items():
+            self.assertEqual(names[f"cypqcready:qbom:{element}"], value)
+        self.assertEqual(names["cypqcready:qbom:profile"], "cert-in-2.0")
+        self.assertIn("cypqcready sign",
+                      names["cypqcready:qbom:attestations"])
+        # Table 9 auto-fill: full crypto asset list + system dependencies.
+        self.assertEqual(len(doc["components"]), len(inv["assets"]))
+        self.assertEqual(doc["dependencies"][0]["ref"], "cqr:qbom:system")
+        # Structured vulnerability records (not just the CSV property).
+        vuln_ids = {v["id"] for v in doc.get("vulnerabilities") or []}
+        self.assertIn("CVE-2017-15361", vuln_ids)
+        refs = {c["bom-ref"] for c in doc["components"]}
+        for v in doc.get("vulnerabilities") or []:
+            for a in v.get("affects") or []:
+                self.assertIn(a["ref"], refs)
+
+    def test_missing_elements_explicit_unknown(self):
+        from cypqcready import emit_qbom
+        _, inv = make_inventory(ORG, BOM)
+        doc = emit_qbom.emit(inv, {}, "1.7")
+        names = {p["name"]: p["value"]
+                 for p in doc["metadata"]["component"]["properties"]}
+        self.assertEqual(names["cypqcready:qbom:modelName"], "unknown")
+        self.assertEqual(names["cypqcready:qbom:hardware"], "unknown")
+
+    def test_meta_validation(self):
+        from cypqcready import emit_qbom
+        self.assertEqual(emit_qbom.load_qbom_meta(None), {})
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            fh.write('{"modelName": 5}')
+            bad = fh.name
+        with self.assertRaises(config_mod.ConfigError):
+            emit_qbom.load_qbom_meta(bad)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            fh.write('{"notAnElement": "x"}')
+            bad2 = fh.name
+        with self.assertRaises(config_mod.ConfigError):
+            emit_qbom.load_qbom_meta(bad2)
+        Path(bad).unlink()
+        Path(bad2).unlink()
+
+
+class TestSignCommand(unittest.TestCase):
+    def test_digest_only_when_no_key(self):
+        import os
+        import subprocess
+        import sys
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(REPO / "cli")
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "doc.json"
+            target.write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, "-m", "cypqcready", "sign", str(target),
+                 "--now", NOW],
+                capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("wrote", r.stderr)
+
+    def test_attestation_deterministic_and_verifiable(self):
+        import hashlib
+        from cypqcready import cli as cli_mod
+        target = Path(tempfile.mkdtemp()) / "doc.json"
+        target.write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
+        # Absence case: openssl lookup returns None -> digest-only, exit 0.
+        original = cli_mod._find_openssl
+        cli_mod._find_openssl = lambda: None
+        try:
+            code = cli_mod.cmd_sign(type("A", (), {
+                "file": str(target), "sign_key": "ignored.pem",
+                "out": str(target) + ".att.json", "now": NOW})())
+        finally:
+            cli_mod._find_openssl = original
+        self.assertEqual(code, 0)
+        att = json.loads((target.parent / "doc.json.att.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(att["sha256"],
+                         hashlib.sha256(target.read_bytes()).hexdigest())
+        self.assertNotIn("signature", att)
+
+    def test_detached_signature_via_stub_openssl(self):
+        from cypqcready import cli as cli_mod
+        tmp = Path(tempfile.mkdtemp())
+        target = tmp / "doc.json"
+        target.write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
+        stub = tmp / "fake-openssl"
+        # Stub that ignores its inputs and emits a fixed "signature" —
+        # exercises the plumbing without any real crypto.
+        stub.write_text("#!/bin/sh\nprintf 'FAKESIG'\n", encoding="utf-8")
+        stub.chmod(0o755)
+        original = cli_mod._find_openssl
+        cli_mod._find_openssl = lambda: str(stub)
+        try:
+            code = cli_mod.cmd_sign(type("A", (), {
+                "file": str(target), "sign_key": "key.pem",
+                "out": str(tmp / "att.json"), "now": NOW})())
+        finally:
+            cli_mod._find_openssl = original
+        self.assertEqual(code, 0)
+        att = json.loads((tmp / "att.json").read_text(encoding="utf-8"))
+        import base64
+        self.assertEqual(base64.b64decode(att["signature"]["value"]),
+                         b"FAKESIG")
+        self.assertEqual(att["signature"]["keyId"], "key.pem")
+
+    def test_missing_file_errors(self):
+        from cypqcready import cli as cli_mod
+        code = cli_mod.cmd_sign(type("A", (), {
+            "file": "/nonexistent/doc.json", "sign_key": None,
+            "out": None, "now": NOW})())
+        self.assertEqual(code, 1)
+
+    def test_failing_openssl_degrades_to_digest_only(self):
+        from cypqcready import cli as cli_mod
+        tmp = Path(tempfile.mkdtemp())
+        target = tmp / "doc.json"
+        target.write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
+        stub = tmp / "failing-openssl"
+        stub.write_text("#!/bin/sh\necho 'bad key' >&2\nexit 1\n",
+                        encoding="utf-8")
+        stub.chmod(0o755)
+        original = cli_mod._find_openssl
+        cli_mod._find_openssl = lambda: str(stub)
+        try:
+            code = cli_mod.cmd_sign(type("A", (), {
+                "file": str(target), "sign_key": "key.pem",
+                "out": str(tmp / "att.json"), "now": NOW})())
+        finally:
+            cli_mod._find_openssl = original
+        # Degradation, not failure: digest manifest still written, exit 0.
+        self.assertEqual(code, 0)
+        att = json.loads((tmp / "att.json").read_text(encoding="utf-8"))
+        self.assertNotIn("signature", att)
+
+
+class TestReviewCommand(unittest.TestCase):
+    def _write_cboms(self, tmp):
+        _, inv = make_inventory(ORG, BOM)
+        current = emit_cdx.emit(inv, "1.7")
+        previous = json.loads(json.dumps(current))
+        # Simulate last quarter: MD5 not yet inventoried. ML-KEM stays in
+        # both (its addition is not a regression — it is quantum-ready).
+        previous["components"] = [
+            c for c in previous["components"]
+            if c["bom-ref"] != "cqr:crypto:md5"]
+        prev_path = tmp / "previous.json"
+        curr_path = tmp / "current.json"
+        prev_path.write_text(json.dumps(previous), encoding="utf-8")
+        curr_path.write_text(json.dumps(current), encoding="utf-8")
+        return str(prev_path), str(curr_path)
+
+    def test_no_regressions_exit_0(self):
+        from cypqcready import cli as cli_mod
+        with tempfile.TemporaryDirectory() as d:
+            _, inv = make_inventory(ORG, BOM)
+            doc = emit_cdx.emit(inv, "1.7")
+            prev = Path(d) / "previous.json"
+            curr = Path(d) / "current.json"
+            prev.write_text(json.dumps(doc), encoding="utf-8")
+            curr.write_text(json.dumps(doc), encoding="utf-8")
+            out = Path(d) / "review.md"
+            code = cli_mod.cmd_review(type("A", (), {
+                "previous": str(prev), "current": str(curr), "out": str(out),
+                "now": NOW})())
+            self.assertEqual(code, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("Days to IR 8547 deadlines", report)
+            self.assertIn("_None._", report)
+
+    def test_new_vulnerable_asset_is_regression(self):
+        from cypqcready import cli as cli_mod
+        with tempfile.TemporaryDirectory() as d:
+            prev, curr = self._write_cboms(Path(d))
+            code = cli_mod.cmd_review(type("A", (), {
+                "previous": prev, "current": curr, "out": None,
+                "now": NOW})())
+            # MD5 was "added" since last quarter; classical-broken ->
+            # regression -> exit 2.
+            self.assertEqual(code, 2)
+
+    def test_non_cbom_rejected(self):
+        from cypqcready import cli as cli_mod
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "spdx.json"
+            bad.write_text('{"@graph": []}', encoding="utf-8")
+            code = cli_mod.cmd_review(type("A", (), {
+                "previous": str(bad), "current": str(bad), "out": None,
+                "now": NOW})())
+            self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

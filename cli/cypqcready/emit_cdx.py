@@ -19,6 +19,44 @@ from . import TOOL_NAME, __version__
 from . import certin
 from .util import fnv1a32, slugify, uuid_from_hash
 
+# Lookup for the CBOM vulnerabilities section: asset id -> vulnerability
+# entries. Entries come from data/vulndb.json (curated, offline).
+
+
+def _vuln_entries(inventory: dict) -> tuple[list[dict], dict]:
+    """(vulnerabilities[], by_id) for every mapped CVE. Affects refs list
+    every asset whose findings matched the entry. Refs are derived from
+    the inventory assets directly (the emitted component list is the
+    single source of bom-refs)."""
+    vulndb = {e["id"]: e for e in
+              (inventory.get("vulndb") or {}).get("entries", [])}
+    order: list[str] = []
+    affects: dict[str, list[str]] = {}
+    for asset in inventory["assets"]:
+        ref = "cqr:crypto:" + slugify(asset["id"])
+        for vid in asset.get("vulnerabilityIds") or []:
+            if vid not in affects:
+                affects[vid] = []
+                order.append(vid)
+            if ref not in affects[vid]:
+                affects[vid].append(ref)
+    vulns = []
+    for vid in order:
+        entry = vulndb.get(vid)
+        if entry is None:
+            continue  # unknown id in asset data — never fabricate details
+        vuln = {
+            "bom-ref": "cqr:vuln:" + slugify(vid),
+            "id": vid,
+            "source": {"name": "NVD", "url": entry["ref"]},
+            "description": f"{entry['note']} Applies when: "
+                           f"{entry['condition']}.",
+            "ratings": [{"severity": entry["severity"]}],
+            "affects": [{"ref": r} for r in affects[vid]],
+        }
+        vulns.append(vuln)
+    return vulns, {v["id"]: v for v in vulns}
+
 # registry status -> short CBOM property label
 _STATUS_LABEL = {
     "approved": "NIST-approved",
@@ -270,6 +308,7 @@ def emit(inventory: dict, spec_version: str = "1.7") -> dict:
     refs = [c["bom-ref"] for c in components]
     org = inventory["meta"].get("org") or {}
     bom = inventory["meta"].get("bom") or {}
+    vulns, _ = _vuln_entries(inventory)
     metadata: dict = {
         "timestamp": inventory["generated"],
         "tools": {
@@ -288,7 +327,7 @@ def emit(inventory: dict, spec_version: str = "1.7") -> dict:
     bclass = bom.get("class", "analyzed")
     phase = certin.CDX_LIFECYCLE_BY_CLASS.get(bclass, "post-build")
     metadata["lifecycles"] = [{"phase": phase}]
-    return {
+    doc = {
         "$schema": f"https://cyclonedx.org/schema/bom-{spec_version}.schema.json",
         "bomFormat": "CycloneDX",
         "specVersion": spec_version,
@@ -298,3 +337,6 @@ def emit(inventory: dict, spec_version: str = "1.7") -> dict:
         "components": components,
         "dependencies": [{"ref": "cqr:target", "dependsOn": refs}],
     }
+    if vulns:
+        doc["vulnerabilities"] = vulns
+    return doc
