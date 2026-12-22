@@ -31,7 +31,7 @@ CLI flags (`--supplier`, `--author`, `--namespace`, `--license`,
 
 ```bash
 cypqcready scan . \
-  --format cbom --format vex --format spdx --format report \
+  --format cbom --format vex --format csaf --format spdx --format report \
   --out artifacts/
 ```
 
@@ -44,12 +44,16 @@ cypqcready scan . \
   and the curated `vulnerabilities` section (7.1.7/8.4.1.7).
 - `cypqcready.vex.json` — VEX document with one statement per crypto
   asset using the CERT-In statuses (§6 / 7.1.6): *not affected* for
-  PQC/hybrid, *affected* for quantum-vulnerable/broken, *fixed* when the
-  registry replacement is already present in the corpus, *under
-  investigation* for unknown material. CycloneDX expresses these as
-  `analysis.state` (affected→exploitable, fixed→resolved,
+  PQC/hybrid, *affected* for quantum-vulnerable/broken, *under
+  investigation* for unknown material (*fixed* is never emitted — a
+  replacement elsewhere in the corpus does not remediate live usage).
+  CycloneDX expresses these as `analysis.state` (affected→exploitable,
   under investigation→in_triage); the CERT-In vocabulary travels
   verbatim as `cypqcready:vex:status`.
+- `cypqcready.csaf.json` — CSAF 2.0 security advisory (schema-validated
+  against the official OASIS schema) with the same per-asset statuses
+  as product-status buckets, mitigation guidance, and vulndb CVEs —
+  see §7 below.
 - `cypqcready.spdx.json` — SPDX 3.0.1 counterpart (same fields via the
   standard extension mechanism).
 - `cypqcready.report.md` — readiness report with the CERT-In section.
@@ -117,6 +121,63 @@ Reports added/removed/changed assets, days until each asset's IR 8547
 disallow deadline, and exits **2** when the quarter introduced a new
 vulnerable asset or a status regression — a ready-made CI gate for the
 mandated ≥ quarterly review cycle.
+
+## 7. CSAF advisory (7.1.6 / 8.4.1.5)
+
+```bash
+cypqcready scan . --format csaf -o advisory.json
+```
+
+Emits a minimal, schema-valid **CSAF 2.0 security advisory** (validated
+against the official OASIS schema in CI) derived from the same data as
+the VEX document: one vulnerability entry per crypto asset with the
+product-status bucket mirroring its CERT-In status (known_affected /
+known_not_affected / under_investigation), mitigation guidance (the
+registry replacement), NIST IR 8547 references, plus the vulndb CVEs as
+their own advisory entries. Product ids are canonical `CSAFPID-####`
+strings; the tracking id is deterministic. The publisher block is
+best-effort: name comes from your org metadata, the namespace is a
+`tag:` URI derived from it, and `issuing_authority` states plainly that
+the advisory is auto-generated — treat it as a draft for human review
+before distribution.
+
+## 8. Adjacent BOMs — AIBOM (§9) and HBOM (§10)
+
+Out of product scope by decision (see the plan's scope statement), with
+the linkage documented instead:
+
+- **HBOM (§10):** the CBOM's certificate/key assets are exactly what an
+  HBOM's firmware-crypto entries reference. Recipe: keep this CBOM as a
+  sibling document and reference it from your HBOM via a CycloneDX
+  `externalReference` (`{"type": "documentation", "url": "cbom.json",
+  "comment": "CBOM: crypto assets of this system"}` — `type` and `url`
+  are required in CycloneDX 1.7) or aggregate both under a CycloneDX
+  `composition`. HBOM-required facts (manufacturer, serials, technology
+  node, power) are physical-world data no code scanner can derive.
+- **AIBOM (§9):** model provenance, datasets, and performance metrics
+  are training-pipeline facts. If you maintain AIBOMs, reuse this CBOM
+  for the security slice (model-signing algorithms, dataset-integrity
+  hashes, TLS config of serving infrastructure) — the same
+  externalReference pattern applies.
+
+## 9. CERT-In advisories and vulndb refresh (7.1.7 / 8.4.1.7)
+
+The CLI is offline-first: `data/vulndb.json` is its only vulnerability
+source. The documented refresh workflow:
+
+1. Subscribe to CERT-In vulnerability notes and advisories
+   (cert-in.org.in — advisories/vulnerability notes sections) alongside
+   the NVD feeds you already watch.
+2. When a note describes an algorithm-conditional crypto weakness with a
+   public CVE record, add one entry to `data/vulndb.json` with all of:
+   `id`, a matcher (`algorithmPrefixes` / `tlsVersions` / `suiteRegex`
+   — anchor suite regexes so substrings like `DHE`-in-`ECDHE` cannot
+   mismatch), the applicability `condition` text, `severity`,
+   `note` (both feed VEX/QBOM output), and the NVD `ref`. Bump
+   `meta.version` and run `python3 scripts/sync_data.py`.
+3. Entries without a public CVE record stay out — the map carries no
+   speculation. `cypqcready selftest` validates the entry shape
+   (id, condition, severity, note, ref, matcher).
 
 ## What remains manual
 

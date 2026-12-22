@@ -120,7 +120,7 @@ CDX_ANALYSIS_STATE = {
 }
 
 
-def vex_status(asset: dict, asset_ids: set) -> str:
+def vex_status(asset: dict) -> str:
     """CERT-In VEX status for one asset. Material assets refine on their
     parsed public-key algorithm (RSA/EC → affected); the TLS protocol
     asset is affected whenever it exists (classical key establishment is

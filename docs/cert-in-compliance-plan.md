@@ -277,24 +277,34 @@ Shipped specifics (with deviations from the original sketch):
 
 ## 5. Phase 3 — Adjacent BOMs and advisory integration
 
-1. **CSAF advisory (7.1.6, 10.4.1.5).** Minimal CSAF 2.0 advisory emitter
-   derived from VEX data (document, status, product ids, severity,
-   mitigation = replacement guidance). Labeled best-effort; full CSAF
-   tooling stays out of scope.
-2. **AIBOM starter (Ch. 9).** Explicitly a *scaffold*, not a scanner:
-   `--format aibom-skeleton` emits a CycloneDX `modelCard` document with
-   CERT-In Table 10 elements as named placeholders, pre-filled with the
-   security-relevant slices the tool *can* know: crypto assets used by the
-   model pipeline (model signing, dataset integrity), software
-   dependencies, and vulnerabilities. Everything model-specific stays
-   operator-provided.
-3. **HBOM (Ch. 10).** Out of product scope. Document the linkage: CBOM
-   certificate/key assets are exactly what an HBOM's firmware-crypto
-   entries reference; provide a docs recipe for embedding the CBOM inside
-   an HBOM (CycloneDX 1.7 composition / externalReference).
-4. **CERT-In advisories ingestion.** Docs-only: where to subscribe
-   (CERT-In vulnerability notes/advisories feeds) and how `vulndb.json`
-   refreshes fold them in — keeping the CLI offline-first.
+**Status: DONE (implemented).** Deviations: AIBOM was dropped to
+docs-only by decision (recorded in Phase 0), so Phase 3 shipped the
+CSAF emitter, the HBOM/AIBOM linkage documentation, and the CERT-In
+advisory ingestion workflow — no AIBOM scaffold.
+
+1. **CSAF advisory (7.1.6, 10.4.1.5) — DONE.** `emit_csaf.py` /
+   `CQR.emitCsaf`, `--format csaf`: minimal CSAF 2.0 security advisory
+   (validated against the official OASIS JSON schema in CI) derived
+   from the same per-asset statuses as VEX — product-status buckets
+   (known_affected / known_not_affected / under_investigation),
+   mitigation guidance = registry replacement, IR 8547 + NVD
+   references, canonical `CSAFPID-####` product ids, deterministic
+   tracking id. Publisher block is best-effort (org metadata name,
+   `tag:` namespace URI, explicit auto-generated issuing authority);
+   status `draft` (the 1.7-era `preliminary` I first guessed is not in
+   the schema enum — caught by the schema test). Console Export tab
+   offers the download; parity-tested.
+2. **AIBOM (Ch. 9) — out of scope by decision** (Phase 0 record);
+   linkage documented in the compliance guide instead.
+3. **HBOM (Ch. 10) — out of scope, linkage documented:** the compliance
+   guide carries the recipe (CBOM as sibling document referenced via
+   CycloneDX externalReference/composition; physical facts are
+   non-derivable).
+4. **CERT-In advisories ingestion — DONE (docs-only, offline-first):**
+   the compliance guide documents the subscribe → curate → PR → sync
+   workflow for folding CERT-In vulnerability notes into
+   `data/vulndb.json`; entries without public CVE records stay out;
+   `selftest` guards entry shape.
 
 ---
 
@@ -317,13 +327,16 @@ section.
 - [ ] Every Table 9 element present for algorithms, keys, protocols,
       certificates — or `unknown` + limitation note
 - [ ] CERT-In-style unique identifier per component (§3.3.2.2) — done
-- [ ] `--format vex` with the four statuses (7.1.6, 8.4.1.6) — done
+- [ ] `--format vex` with the CERT-In statuses, no false `fixed` (7.1.6, 8.4.1.6) — done
 - [ ] `vulndb.json` mapping surfaced in CBOM/VEX (7.1.7, 8.4.1.7) — done
 - [ ] QBOM profile covers all Table 8 elements (§8.3) — done
 - [ ] Signed BOM + digest manifest (5.3.3.2, 5.4) — done
 - [ ] `review` drift command supports the ≥ quarterly cycle (8.4.2.8) — done
 - [ ] `validate --profile cert-in` enforces the above in CI — done
-- [ ] JS/Python parity holds for every new emitter (repo invariant) — done
-      (TestDeepParity + org-metadata case cover CBOM/SPDX/VEX/QBOM/report)
+- [ ] `--format csaf` advisory validates against the official OASIS
+      CSAF 2.0 schema (7.1.6 / 10.4.1.5) — done
+- [ ] JS/Python parity holds for every new emitter (repo invariant) —
+      done (TestDeepParity + org-metadata case cover CBOM/SPDX/VEX/
+      QBOM/CSAF/report)
 - [ ] README/docs state exactly which clauses are covered and which are
       operator responsibilities — done (docs/cert-in-compliance.md)

@@ -70,6 +70,7 @@ pip install ./cli          # stdlib-only: no dependencies
 cypqcready scan examples/demo-app                 # human-readable table
 cypqcready scan . --format cbom -o cbom.json      # CycloneDX 1.7 CBOM
 cypqcready scan . --format vex                    # VEX (CERT-In §6 statuses)
+cypqcready scan . --format csaf                   # CSAF 2.0 advisory
 cypqcready scan . --format qbom --qbom-meta qbom.json   # QBOM (Table 8)
 cypqcready scan . --format spdx --format report --out artifacts/
 cypqcready scan . --fail-on high                  # CI gate, exit 2 on breach
@@ -133,12 +134,13 @@ material), classical security bits, NIST PQC security category, OID, the IR
   subject/issuer/validity, key sizes, protocol versions/cipher suites,
   algorithm mode/crypto-functions), Table 3 unique identifiers
   (`pkg:supplier/...`), implement-vs-use roles (8.4.2.4), SBOM
-  level/classification (§3.1/§3.2), VEX statements with the four CERT-In
-  statuses (§6/7.1.6), a curated offline CVE map (7.1.7/8.4.1.7), QBOM
-  profile (Table 8), digest+detached-signature attestations (5.3.3.2/§5.4),
-  a quarterly-review drift gate (8.4.2.8), and the
-  `validate --profile cert-in` CI conformance check. Organization metadata
-  comes from `cypqcready.json`
+  level/classification (§3.1/§3.2), VEX statements with the CERT-In
+  statuses (§6/7.1.6), CSAF 2.0 advisories (schema-validated against
+  the official OASIS schema), a curated offline CVE map
+  (7.1.7/8.4.1.7), QBOM profile (Table 8), digest+detached-signature
+  attestations (5.3.3.2/§5.4), a quarterly-review drift gate
+  (8.4.2.8), and the `validate --profile cert-in` CI conformance check.
+  Organization metadata comes from `cypqcready.json`
   ([example](examples/cypqcready.example.json)) or CLI flags
   (`--supplier/--author/--namespace/--bom-level/--bom-class`). Guide:
   [docs/cert-in-compliance.md](docs/cert-in-compliance.md); clause map

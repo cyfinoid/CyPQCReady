@@ -99,6 +99,80 @@ code).
 
 ---
 
+## 2026-12-22 — CERT-In v2.0 Phase 3: CSAF 2.0 advisories + linkage docs
+
+**Summary:** Implemented Phase 3 of `docs/cert-in-compliance-plan.md`:
+`--format csaf` emits a minimal CSAF 2.0 security advisory (validated
+against the official OASIS JSON schema) derived from the same per-asset
+statuses as the VEX document; the compliance guide gains the CSAF
+section, HBOM/AIBOM linkage recipes, and the CERT-In advisory ingestion
+workflow. JS parity extended; console Export tab gains the CSAF
+download. AIBOM stays docs-only per the Phase 0 decision. All three
+plan phases are now complete.
+
+**Why:** CERT-In 7.1.6 pairs VEX with CSAF advisories ("subsequently,
+after the VEX document the supplier should provide the CSAF advisory"),
+and 10.4.1.5 extends the requirement to hardware. The VEX document
+speaks CycloneDX; CSAF is the OASIS interchange format consumers and
+SOAR tooling actually ingest, so the same assessment data needed a
+second serialization — one emitter, derived from the identical status
+computation, no new inputs.
+
+**How (key edits):**
+- `emit_csaf.py`/`CQR.emitCsaf` (new): canonical `CSAFPID-####` product
+  ids (no assumptions about product-id character patterns), per-asset
+  vulnerabilities with product-status buckets (known_affected /
+  known_not_affected / under_investigation mirroring `vex_status`),
+  mitigation remediations, IR 8547 + NVD references, vulndb CVEs as
+  their own advisory entries; deterministic tracking id
+  (`CQR-<fnv8hex>`); publisher block best-effort (org name, `tag:` URI
+  namespace, explicit auto-generated issuing authority).
+- Schema referee strikes again: CSAF `tracking.status` enum is
+  `draft/final/interim` — the initially-guessed `preliminary` does not
+  exist; corrected to `draft` (honest for an auto-generated advisory
+  pending human review) in both engines.
+- Python↔JS slug parity: the `tag:` namespace slug is ASCII-regex on
+  both sides (Python `str.isalnum` is Unicode-aware and would have
+  diverged on non-ASCII org names).
+- `cli.py`: `--format csaf`; `console/js/app.js`: Export button.
+- Tests: `TestCsafEmitter` (7 — document minimum elements, canonical
+  product ids, bucket↔VEX mirror, mitigations on affected only, CVE
+  entries, determinism, official-schema validation with cached-skip);
+  org-metadata parity test extended with CSAF.
+- Docs: `docs/cert-in-compliance.md` §2/§7/§8/§9 (CSAF section; HBOM
+  linkage via externalReference/composition; AIBOM reuse recipe;
+  CERT-In advisory ingestion workflow for `vulndb.json`); README
+  quickstart + standards bullet; plan §5 marked DONE with deviations.
+
+**Verification:** 248 tests pass (unit + e2e); parity covers CBOM/SPDX/
+VEX/QBOM/CSAF/report; the emitted advisory validates against the
+official OASIS CSAF 2.0 JSON schema (cached-fetch test, skips offline,
+atomic download + corrupt-cache skip); `aidc-scan` clean; `selftest:
+OK`. Fresh-eyes review (third subagent pass) found 1 major + 8 minors —
+**all 9 fixed**: (1) CSAF prose moved from a non-existent
+`description` field to `notes[{category: "description"}]` on both
+engines (strict consumers would have dropped the main payload); (2)
+empty scans violated schema `minItems` — the scanned target is now the
+subject product (CSAFPID-0001) with an honest `under_investigation`
+statement; (3) docstring's "schema if/then" misattribution corrected
+(it is CSAF spec prose); (4) plan §7 checklist updated (CSAF item,
+parity list, `fixed` wording); (5) HBOM `externalReference` recipe
+gained the required `type` member; (6) `--out` filenames now carry
+extensions (`cypqcready.csaf.json`, `.vex.json`, `.spdx.json`, …);
+(7) CSAF schema test made cache-robust (atomic download, corrupt-cache
+skip); (8) dead `buckets` aggregate removed from both engines; (9)
+vulndb entry recipe in the guide now lists every field the engine and
+`selftest` consume.
+
+**Notes:** Full CSAF tooling (branch product trees, CVSS scores,
+distributor TLP metadata) remains out of scope by design — the advisory
+is explicitly labeled auto-generated/draft. With this phase the plan's
+three phases are complete; the success-criteria checklist in the plan
+doc is fully green.
+
+---
+
+
 ## 2026-12-22 — CERT-In v2.0 Phase 2: VEX, vulndb, QBOM, sign, review
 
 **Summary:** Implemented Phase 2 of `docs/cert-in-compliance-plan.md`:

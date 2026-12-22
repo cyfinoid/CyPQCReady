@@ -344,6 +344,7 @@ class TestDeepParity:
             spdx: window.CQR.emitSpdx(inv),
             vex: window.CQR.emitVex(inv, "1.7"),
             qbom: window.CQR.emitQbom(inv, qbomMeta, "1.7"),
+            csaf: window.CQR.emitCsaf(inv, "1.7"),
             report: window.CQR.emitReport(inv),
           };
         }""", [org, bom, {
@@ -371,7 +372,7 @@ class TestDeepParity:
         stats["target"] = "parity-corpus"
         inv = engine.build_inventory(findings, stats, FIXED_NOW,
                                      org=org, bom=bom)
-        from cypqcready import emit_qbom, emit_vex
+        from cypqcready import emit_csaf, emit_qbom, emit_vex
         qbom_meta = {
             "modelName": "Q-Stack 9000", "version": "2.0.1",
             "vendorOrigin": "Example Quantum Systems",
@@ -382,6 +383,7 @@ class TestDeepParity:
             "spdx": emit_spdx.emit(inv),
             "vex": emit_vex.emit(inv, "1.7"),
             "qbom": emit_qbom.emit(inv, qbom_meta, "1.7"),
+            "csaf": emit_csaf.emit(inv, "1.7"),
             "report": emit_report.emit(inv),
         }
         js = {}
@@ -394,6 +396,7 @@ class TestDeepParity:
         assert py["spdx"] == js["spdx"], "SPDX differs (org)"
         assert py["vex"] == js["vex"], "VEX differs (org)"
         assert py["qbom"] == js["qbom"], "QBOM differs (org)"
+        assert py["csaf"] == js["csaf"], "CSAF differs (org)"
         assert py["report"] == js["report"], "report differs (org)"
         # The org metadata must actually surface in the outputs.
         assert any(p["name"] == "cypqcready:certin:uniqueIdentifier"

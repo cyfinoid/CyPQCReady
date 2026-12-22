@@ -12,6 +12,18 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Added
 
+- **CERT-In v2.0 Phase 3 — CSAF 2.0 advisories + linkage docs.**
+  `cypqcready scan --format csaf` emits a minimal CSAF 2.0 security
+  advisory validated against the official OASIS JSON schema: one
+  vulnerability per crypto asset with product-status buckets mirroring
+  the CERT-In VEX statuses, mitigation guidance (registry replacement),
+  IR 8547 + NVD references, canonical `CSAFPID-####` product ids, and a
+  deterministic tracking id. Console Export tab gains the CSAF
+  download; byte-parity extended. Docs: `docs/cert-in-compliance.md`
+  gains the CSAF section, the HBOM/AIBOM linkage recipes
+  (externalReference/composition patterns), and the CERT-In advisory
+  ingestion workflow for `vulndb.json`. This completes all three plan
+  phases (AIBOM remains docs-only by decision).
 - **CERT-In v2.0 Phase 2 — VEX, vulndb, QBOM, signing, quarterly review.**
   `cypqcready scan --format vex` emits one VEX statement per crypto asset
   with the CERT-In statuses (§6/7.1.6: not affected / affected / fixed /

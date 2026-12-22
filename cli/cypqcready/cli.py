@@ -22,7 +22,8 @@ import sys
 from contextlib import redirect_stdout
 
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
-from . import emit_cdx, emit_qbom, emit_report, emit_sarif, emit_spdx, emit_vex
+from . import emit_cdx, emit_csaf, emit_qbom, emit_report, emit_sarif, \
+    emit_spdx, emit_vex
 from . import semgrep_import, validate as _validate
 from . import config as _config
 from .engine import Engine, SEVERITY_ORDER
@@ -83,6 +84,8 @@ def _format_doc(inventory: dict, fmt: str, cdx_version: str,
         return json.dumps(emit_cdx.emit(inventory, cdx_version), indent=2) + "\n"
     if fmt == "vex":
         return json.dumps(emit_vex.emit(inventory, cdx_version), indent=2) + "\n"
+    if fmt == "csaf":
+        return json.dumps(emit_csaf.emit(inventory, cdx_version), indent=2) + "\n"
     if fmt == "qbom":
         return json.dumps(
             emit_qbom.emit(inventory, qbom_meta, cdx_version), indent=2) + "\n"
@@ -95,7 +98,25 @@ def _format_doc(inventory: dict, fmt: str, cdx_version: str,
     raise ValueError(f"unsupported format {fmt!r}")
 
 
-FORMATS = ("table", "json", "cbom", "vex", "qbom", "spdx", "sarif", "report")
+FORMATS = ("table", "json", "cbom", "vex", "csaf", "qbom", "spdx",
+           "sarif", "report")
+
+
+_OUTPUT_SUFFIX = {
+    "json": "cypqcready.json",
+    "cbom": "cypqcready.cyclonedx-{cdx}.json",
+    "vex": "cypqcready.vex.json",
+    "csaf": "cypqcready.csaf.json",
+    "qbom": "cypqcready.qbom.json",
+    "spdx": "cypqcready.spdx.json",
+    "sarif": "cypqcready.sarif.json",
+    "report": "cypqcready.report.md",
+    "table": "cypqcready.txt",
+}
+
+
+def _output_filename(fmt: str, cdx_version: str) -> str:
+    return _OUTPUT_SUFFIX[fmt].format(cdx=cdx_version)
 
 
 def _print_table(inventory: dict, color: bool = True) -> None:
@@ -168,8 +189,7 @@ def _emit_outputs(args, inventory: dict) -> list[tuple[str, str]]:
                 outputs.append(("cypqcready.txt",
                                 _table_text(inventory, color=False)))
             continue
-        outputs.append((f"cypqcready.{fmt}"
-                        if fmt != "cbom" else f"cypqcready.cyclonedx-{args.cdx}.json",
+        outputs.append((_output_filename(fmt, args.cdx),
                         _format_doc(inventory, fmt, args.cdx,
                                     getattr(args, 'qbom_meta_loaded',
                                             None))))

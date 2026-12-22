@@ -72,11 +72,10 @@ def build_vex(inventory: dict, spec_version: str = "1.7") -> dict:
         "components": build_components(inventory, spec_version),
     }
 
-    asset_ids = {a["id"] for a in inventory["assets"]}
     statements = []
     for asset in inventory["assets"]:
         ref = "cqr:crypto:" + slugify(asset["id"])
-        status = certin.vex_status(asset, asset_ids)
+        status = certin.vex_status(asset)
         entry = asset.get("algorithm") or {}
         recommendation = entry.get("replacement") \
             or "Review this cryptographic asset for post-quantum migration."

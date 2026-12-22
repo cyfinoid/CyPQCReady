@@ -539,6 +539,8 @@
       fn: function (inv) { return JSON.stringify(CQR.emitSpdx(inv), null, 2); } },
     { key: "vex", label: "VEX 1.7 (CERT-In §6)", file: "cypqcready.vex.json",
       fn: function (inv) { return JSON.stringify(CQR.emitVex(inv, "1.7"), null, 2); } },
+    { key: "csaf", label: "CSAF 2.0 advisory", file: "cypqcready.csaf.json",
+      fn: function (inv) { return JSON.stringify(CQR.emitCsaf(inv, "1.7"), null, 2); } },
     { key: "qbom", label: "QBOM 1.7 (CERT-In Table 8)", file: "cypqcready.qbom.json",
       fn: function (inv) {
         // System-level facts are operator metadata; the console export

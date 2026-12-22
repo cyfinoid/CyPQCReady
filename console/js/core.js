@@ -1784,7 +1784,7 @@
     url: "https://doi.org/10.6028/NIST.IR.8547",
   };
 
-  CQR.vexStatus = function (asset, assetIds) {
+  CQR.vexStatus = function (asset) {
     // Mirror of certin.py vex_status: no affected→fixed upgrade — a
     // replacement elsewhere in the corpus does not remediate live usage.
     var aid = asset.id || "";
@@ -1822,7 +1822,7 @@
     var statements = [];
     inventory.assets.forEach(function (asset) {
       var ref = "cqr:crypto:" + CQR.slugify(asset.id);
-      var status = CQR.vexStatus(asset, assetIds);
+      var status = CQR.vexStatus(asset);
       var entry = asset.algorithm || {};
       var recommendation = entry.replacement ||
         "Review this cryptographic asset for post-quantum migration.";
@@ -1986,6 +1986,182 @@
     });
     if (vulns.length) doc.vulnerabilities = vulns;
     return doc;
+  };
+
+  // ------------------------------------------------------------- CSAF
+  // CERT-In 7.1.6 / 8.4.1.5 best-effort advisory (mirror of
+  // emit_csaf.py). Canonical CSAFPID-#### product ids; product_status
+  // buckets mirror the VEX statuses.
+  var CSAF_SCHEMA_URL =
+    "https://docs.oasis-open.org/csaf/csaf/v2.0/csaf_json_schema.json";
+  var CSAF_IR8547_REF = {
+    category: "external",
+    summary: "NIST IR 8547 transition to post-quantum cryptography standards",
+    url: "https://doi.org/10.6028/NIST.IR.8547",
+  };
+  var CSAF_BUCKET_BY_STATUS = {
+    "affected": "known_affected",
+    "not_affected": "known_not_affected",
+    "under_investigation": "under_investigation",
+  };
+
+  CQR.emitCsaf = function (inventory, specVersion) {
+    specVersion = specVersion || "1.7"; // CSAF is CycloneDX-spec independent
+    var meta = inventory.meta || {};
+    var org = meta.org || {};
+    var supplier = org.supplier || {};
+    var target = meta.target || "scan-target";
+    var generated = inventory.generated;
+    var year = (generated || "").slice(0, 4) || "1970";
+    var namespaceSeed = org.namespace || (supplier && supplier.name) || target;
+    var seedSlug = (String(namespaceSeed).toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")) || "unknown";
+    var publisherName = (supplier && supplier.name) || CERTIN_UNKNOWN;
+    var hash8 = CQR.fnv1a32(inventory.findings.map(function (f) {
+      return f.id;
+    }).join("") + "|csaf").toUpperCase();
+    var trackingId = "CQR-" + hash8;
+
+    var productNames = [];
+    var pidByAsset = {};
+    // The scanned target is the advisory's subject product (CSAFPID-0001)
+    // — also satisfies the schema's minItems for empty scans (mirror).
+    productNames.push({
+      product_id: "CSAFPID-0001",
+      name: target + " (scanned target)",
+    });
+    inventory.assets.forEach(function (asset, index) {
+      var pid = "CSAFPID-" + String(index + 2).padStart(4, "0");
+      pidByAsset[asset.id] = pid;
+      productNames.push({
+        product_id: pid,
+        name: asset.name + " (" + (asset.id.charAt(0) === "@"
+          ? asset.id.slice(1) : asset.id) + ")",
+      });
+    });
+
+    var statements = [];
+    if (!inventory.assets.length) {
+      statements.push({
+        ids: [{ system_name: "cypqcready",
+          text: "no-crypto-assets-inventoried" }],
+        title: "No cryptographic assets inventoried",
+        notes: [{ category: "description",
+          text: "Static analysis found no inventoriable cryptographic " +
+            "assets; the exposure assessment is incomplete and requires " +
+            "manual review." }],
+        product_status: { under_investigation: ["CSAFPID-0001"] },
+        references: [{
+          category: CSAF_IR8547_REF.category,
+          summary: CSAF_IR8547_REF.summary,
+          url: CSAF_IR8547_REF.url,
+        }],
+      });
+    }
+    inventory.assets.forEach(function (asset) {
+      var status = CQR.vexStatus(asset);
+      var bucket = CSAF_BUCKET_BY_STATUS[status];
+      var pid = pidByAsset[asset.id];
+      var entry = asset.algorithm || {};
+      var recommendation = entry.replacement ||
+        "Review this cryptographic asset for post-quantum migration.";
+      if (asset.id === "@tls-config") {
+        recommendation = "Migrate to TLS 1.3 with PQ key exchange " +
+          "(X25519MLKEM768 hybrid); remove SSLv2/v3 and TLS 1.0/1.1.";
+      }
+      var vulnerability = {
+        ids: [{ system_name: "cypqcready", text: asset.id }],
+        title: "Post-quantum exposure: " + asset.name,
+        // CSAF has no `description` on vulnerabilities — prose goes
+        // through notes with the description category (spec-enforced).
+        notes: [{ category: "description",
+          text: "Classification " + asset.classification + ". " +
+            (entry.transition || "Static-analysis exposure assessment.") }],
+        product_status: (function () {
+          var ps = {};
+          ps[bucket] = [pid];
+          return ps;
+        })(),
+        references: [{
+          category: CSAF_IR8547_REF.category,
+          summary: CSAF_IR8547_REF.summary,
+          url: CSAF_IR8547_REF.url,
+        }],
+      };
+      if (status === "affected") {
+        vulnerability.remediations = [{
+          category: "mitigation",
+          details: CQR.truncate(recommendation, 512),
+          product_ids: [pid],
+        }];
+      }
+      statements.push(vulnerability);
+    });
+
+    // Curated CVEs ride along as their own advisories (mirror).
+    var vulndbEntries = {};
+    ((inventory.vulndb || {}).entries || []).forEach(function (e) {
+      vulndbEntries[e.id] = e;
+    });
+    var cveSeen = {};
+    inventory.assets.forEach(function (asset) {
+      var pid = pidByAsset[asset.id];
+      (asset.vulnerabilityIds || []).forEach(function (vid) {
+        if (cveSeen[vid] === undefined) cveSeen[vid] = [];
+        if (cveSeen[vid].indexOf(pid) === -1) cveSeen[vid].push(pid);
+      });
+    });
+    Object.keys(cveSeen).forEach(function (vid) {
+      var e = vulndbEntries[vid];
+      if (!e) return;
+      statements.push({
+        cve: vid,
+        title: e.condition,
+        notes: [{ category: "description", text: e.note }],
+        product_status: { known_affected: cveSeen[vid].slice().sort() },
+        references: [{
+          category: "external",
+          summary: "NVD entry for " + vid,
+          url: e.ref,
+        }],
+      });
+    });
+
+    return {
+      "$schema": CSAF_SCHEMA_URL,
+      document: {
+        category: "csaf_security_advisory",
+        csaf_version: "2.0",
+        lang: "en",
+        publisher: {
+          category: "other",
+          issuing_authority: "Auto-generated by cypqcready 0.1.0 from " +
+            "static analysis of the scanned target; advisory context " +
+            "for CERT-In 7.1.6 / 8.4.1.5.",
+          name: publisherName,
+          namespace: "tag:" + seedSlug + "," + year + ":csaf",
+        },
+        title: "Cryptographic exposure advisory \u2014 " + target,
+        tracking: {
+          current_release_date: generated,
+          generator: {
+            date: generated,
+            engine: { name: "cypqcready", version: "0.1.0" },
+          },
+          id: trackingId,
+          initial_release_date: generated,
+          revision_history: [{
+            date: generated,
+            number: "1",
+            summary: "Initial auto-generated advisory.",
+          }],
+          status: "draft",
+          version: "1",
+        },
+      },
+      product_tree: { full_product_names: productNames },
+      vulnerabilities: statements,
+    };
   };
 
   CQR.emitSarif = function (inventory) {
