@@ -132,7 +132,11 @@ registered publisher matching the token's claims. Check, in order:
    `cyfinoid/cypqcready` was rejected with exactly this error until it was
    re-registered as `cyfinoid/CyPQCReady`). Project-name casing is
    normalized per PEP 503, but register `cypqcready` (the distribution
-   name in `cli/pyproject.toml`) to avoid confusion.
+   name in `cli/pyproject.toml`) to avoid confusion — and note the
+   project is **created at first token mint using the form's spelling**,
+   so a wrong-case registration permanently misnames the PyPI project
+   (verified against warehouse's `mint_token` / `lookup_by_claims`,
+   2026-12-22).
 
 After fixing the registration, re-run the failed job (Actions → the failed
 run → Re-run failed jobs) — no new dispatch or tag needed. The first

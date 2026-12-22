@@ -12,6 +12,12 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Added
 
+- `docs/cert-in-compliance-plan.md` — gap analysis and phased plan for
+  CERT-In *Technical Guidelines on SBOM, QBOM & CBOM, AIBOM and HBOM
+  v2.0* (09.07.2025): maps every tool-relevant clause (Table 5 SBOM data
+  fields, Table 9 crypto-asset elements, PURL unique identifiers, VEX,
+  QBOM profile, attestations, quarterly review) to current capability and
+  sequences the work into three phases with a clause-level checklist.
 - **TestPyPI dry runs via `workflow_dispatch`** (`release-pypi.yml`, pattern
   from cyfinoid/keychecker): manual trigger with a `version` input (e.g.
   `0.1.1.dev0`) rewrites the version in `cli/pyproject.toml` before build and
@@ -34,6 +40,17 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Fixed
 
+- **ci was red on every push** (`test` jobs erroring in `TestDistribution`
+  setup — it had never been green): the distribution tests' build-
+  availability guard used `find_spec("build")`, which false-positives on
+  the in-tree `cli/build/` directory that the selftest step's
+  `pip install ./cli` leaves behind — `python -m build` then ran that
+  namespace directory instead of the build package and exited 1, failing
+  the job (fail-fast cancelled the other matrix legs, so it looked
+  3.10-specific; it wasn't). Fixed by installing `build` +
+  `setuptools>=77` in ci (so the distribution tests now actually run and
+  audit the artifacts on every push) and making the guard import
+  `build.__main__`, which only succeeds for the real package.
 - `cypqcready.__version__` — the CLI `--version` (and the version embedded
   in CBOM/SPDX/SARIF/report output) is now resolved at import time from
   installed-distribution metadata, falling back to `cli/pyproject.toml` in

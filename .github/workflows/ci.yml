@@ -22,9 +22,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test tooling
+        # build + setuptools>=77: TestDistribution builds the package with
+        # `python -m build --no-isolation`, which needs the real build
+        # package and a PEP 639-capable setuptools in this env.
         run: |
           python -m pip install --upgrade pip
-          pip install pytest coverage playwright jsonschema
+          pip install pytest coverage playwright jsonschema build "setuptools>=77"
           python -m playwright install chromium --with-deps
       - name: Generated artifacts are in sync
         run: python3 scripts/sync_data.py --check

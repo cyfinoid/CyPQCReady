@@ -47,7 +47,26 @@ def _setuptools_supports_pep639() -> bool:
         return False
 
 
-@unittest.skipUnless(importlib.util.find_spec("build") is not None,
+def _build_toolchain_available() -> bool:
+    """True only when the REAL `build` package is importable.
+
+    `importlib.util.find_spec("build")` alone false-positives on the
+    in-tree `cli/build/` directory that `pip install ./cli` leaves behind
+    (pip does in-tree builds): a bare directory imports as a namespace
+    package, so `python -m build` resolves the directory, finds no
+    `build.__main__`, and exits 1 — which failed every ci run's
+    TestDistribution setup with a confusing CalledProcessError
+    (diagnosed 2026-12-22; ci had never been green). Importing
+    `build.__main__` only succeeds for the actual package.
+    """
+    try:
+        importlib.import_module("build.__main__")  # noqa: PLC0415
+    except ImportError:
+        return False
+    return True
+
+
+@unittest.skipUnless(_build_toolchain_available(),
                      "build not installed (pip install build)")
 class TestDistribution(unittest.TestCase):
     """Artifact-boundary tests (build runs with --no-isolation)."""

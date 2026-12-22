@@ -9,6 +9,119 @@ below; drop sections that genuinely don't apply.
 
 ---
 
+## 2026-12-22 — ci: every push was red — `build` namespace-shadowing in TestDistribution
+
+**Summary:** While investigating the user-reported ci failure (run
+50974127140, `test (3.10)`), found that **ci has failed on every commit in
+the repo's history** (all 7 runs, from `25c93a43` onward — verified via the
+public runs API). Root cause: the `TestDistribution` skip-guard used
+`importlib.util.find_spec("build")`, which returned a **false positive** on
+the in-tree `cli/build/` directory left behind by the preceding ci step
+(`pip install ./cli` does in-tree builds). A bare `build/` directory
+imports as a namespace package, so `python -m build` resolved the
+directory, found no `build.__main__`, and exited 1 — erroring all 4
+distribution tests with a `CalledProcessError` whose captured stderr was
+never shown. Fail-fast cancelled the 3.12/3.13 legs, making the failure
+look 3.10-specific when it was matrix-wide.
+
+**Why it evaded diagnosis:** locally the tests always *skipped* (the real
+`build` package absent → guard False → clean skips), so the suite passed
+everywhere it was run; only on ci did the guard pass and the broken
+`python -m build` execute. Confirmed by three local reproductions on real
+CPython 3.10.20 (uv-installed): plain env (pass, skips), exact ci mirror
+without `build` (pass, skips), ci mirror **with** `build` +
+`setuptools>=77` (**155 passed, 0 skipped** — the distribution tests run
+and pass). A namespace-shadowing demo showed `find_spec("build")` →
+`/workspace/cli/build` and `import build.__main__` → ImportError.
+
+**Fix (two ends):**
+- `.github/workflows/ci.yml` — "Install test tooling" now also installs
+  `build` and `setuptools>=77`: `TestDistribution` builds with
+  `python -m build --no-isolation`, which needs the real toolchain in the
+  env. With this, the artifact-boundary tests finally **execute** in ci
+  (they never had).
+- `cli/tests/test_packaging.py` — new `_build_toolchain_available()` guard
+  imports `build.__main__` (succeeds only for the real package) instead of
+  trusting `find_spec("build")`; tests now skip truthfully when `build` is
+  genuinely absent, even with a stale `cli/build/` directory present.
+
+**Verification:** post-fix matrix locally — 3.10 + toolchain: 155 passed,
+0 skipped; 3.10 + no build + stale `cli/build/`: 151 passed, 4 skipped
+(clean skips, the old red state); 3.13 `.venv-qa`: 150 passed, 5 skipped
+(unchanged). `aidc-scan` clean (semgrep + gitleaks).
+
+**Notes:** the user briefly suspected a Windows build failure — ruled out
+from the log itself (runner label `ubuntu-latest`, Linux
+`/opt/hostedtoolcache` paths; the repo has no Windows jobs). Also noted
+from the runs API: the release-pypi dispatch attempt 2 (05:07) still shows
+failure — its jobs were not inspected yet; the TestPyPI publisher
+re-registration outcome is still unconfirmed. The ci fix requires a new
+commit to take effect (re-running the old commit just re-runs the old
+code).
+
+---
+
+## 2026-12-22 — docs: CERT-In SBOM/QBOM/CBOM/AIBOM/HBOM v2.0 compliance plan
+
+**Summary:** Added `docs/cert-in-compliance-plan.md`, a clause-by-clause
+gap analysis of CyPQCReady against CERT-In's *Technical Guidelines on
+SBOM, QBOM & CBOM, AIBOM and HBOM* v2.0 (dated 09.07.2025), plus a
+three-phase implementation plan and a success-criteria checklist. One
+`[Unreleased]` bullet in `CHANGELOG.md`.
+
+**Why:** CERT-In's v2.0 guidelines make BOM deliverables (SPDX/CycloneDX)
+a de-facto procurement requirement for Indian government, public-sector,
+and essential-services organizations — a natural compliance target for a
+CBOM tool. The guidelines prescribe concrete minimum elements (Table 5:
+21 SBOM data fields; Table 8: QBOM elements; Table 9: per-type crypto
+asset elements), a PURL-syntax unique identifier, VEX vulnerability
+statements with four fixed statuses, BOM digital signatures/attestations,
+and a ≥ quarterly review cadence. Before writing any code, the project
+needs a verified map of which of those requirements the existing emitters
+already satisfy and which need new capability — otherwise work would be
+planned against memory of the document rather than its actual text.
+
+**How:** Downloaded the official PDF from cert-in.org.in (plain `curl`
+gets an empty reply; a browser User-Agent header succeeds) and read all
+66 pages. Cross-referenced each clause against the actual code: reviewed
+`cli/cypqcready/emit_cdx.py` (cryptoProperties coverage per asset type),
+`emit_spdx.py` (extension-property approach, `sbomType: ["analyzed"]`),
+`cli.py` (CLI surface, exit codes), and `data/registry.json` (104
+algorithm entries with `oid`, `primitive`, `classicalBits`,
+`nistCategory`, `status`, `transition`, `replacement` — no `mode` or
+`cryptoFunctions`). Findings captured as a ✅/◐/✗ table in the plan.
+The plan is sequenced to respect repo invariants: stdlib-only CLI (a
+hand-rolled minimal ASN.1/DER reader is specified for X.509 fields
+instead of adding a dependency), console↔CLI byte parity
+(`TestDeepParity` extended per phase), and `data/` as synced source of
+truth (`certin-map.json`, `vulndb.json` ride the existing
+`scripts/sync_data.py` pipeline). AIBOM/HBOM are explicitly scoped as
+scaffolds/out-of-scope rather than silently ignored, mirroring the
+README's honest-limitations section.
+
+**Commands:**
+
+```bash
+curl -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36" \
+  -o cert-in-sbom-v2.pdf \
+  "https://www.cert-in.org.in/PDF/TechnicalGuidelines-on-SBOM,QBOM&CBOM,AIBOM_and_HBOM_ver2.0.pdf"
+```
+
+**Verification:** Plan document reviewed against the PDF's own clause
+numbering (§2.3, §3.1–3.4, §4.1–4.3, §5.3–5.4, §6, §7.1–7.2, §8.3–8.5,
+§9.3–9.4, §10.3–10.4 and Tables 3–11); every ✅/◐/✗ row in the
+current-state table was checked against the corresponding emitter source,
+not from memory.
+
+**Notes:** This commit is documentation-only (no code, no dependencies,
+no security surface). Open decisions deliberately left for discussion
+before Phase 1: supplier/organization metadata source (CLI flags vs
+`cypqcready.toml`), signing mechanism (openssl subprocess vs digest-only
+manifest), CVE curation policy for `vulndb.json`, and whether the AIBOM
+scaffold ships at all.
+
+---
+
 ## 2026-12-22 — release-pypi: workflow_dispatch dry-run mode + post-publish verification
 
 **Summary:** Learned from cyfinoid/keychecker's `publish.yml` and pulled the
