@@ -78,6 +78,7 @@ cypqcready scan . --supplier "Acme Corp" --namespace AcmeCorp \
                  --bom-level complete --bom-class source --format cbom
 cypqcready validate cbom.json                     # structural validation
 cypqcready validate cbom.json --profile cert-in   # + CERT-In v2.0 minimum elements
+cypqcready validate pact-programme.json --profile pact  # + PACT programme consistency
 cypqcready sign cbom.json --sign-key release.pem  # digest manifest + detached sig
 cypqcready review --previous q1.cbom.json --current q2.cbom.json  # exit 2 on regressions
 cypqcready selftest                               # verify data integrity
@@ -86,6 +87,11 @@ cypqcready selftest                               # verify data integrity
 CERT-In organization metadata (supplier, author, unique-identifier
 namespace) can also live in a `cypqcready.json` next to the scanned target
 — see [examples/cypqcready.example.json](examples/cypqcready.example.json).
+PACT programme context (estates, outcomes, uses, dependencies) lives in a
+`pact-programme.json` (`--programme`, auto-discovered next to the target):
+findings are attributed to what they protect and the report gains a
+per-estate exposure view with the three-date dependency discipline —
+guide: [docs/pact-companion.md](docs/pact-companion.md).
 End-to-end walkthrough: [docs/cert-in-compliance.md](docs/cert-in-compliance.md).
 
 ### Semgrep (high-precision mode)

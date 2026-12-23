@@ -1,0 +1,556 @@
+"""PACT programme context: loading, validation, attribution, summaries.
+
+Implements the programme-file feature from docs/pact-plan.md Phase B
+(estates / outcomes / uses / dependencies + attribution). Inspired by the
+HKMA/HKUST PACT Core Data Model but an independent, simplified shape owned
+by this project (see NOTICE.md — referenced, not redistributed).
+
+Design points carried over from the framework deliberately:
+- Omitted technical facts mean unknown or not collected, never safe/passed.
+- All record IDs share one dataset-wide namespace.
+- External dependencies keep the three dates separate: requiredBy (the
+  bank's need), supplierForecastBy (provider's calendar statement) and
+  supplierCommittedBy (an agreed commitment) are never conflated.
+
+Validation runs in full on load (strict — a malformed programme aborts the
+scan with exit 1 via ProgrammeError) and is exposed through
+`cypqcready validate --profile pact` for CI use. The browser console never
+validates programmes; it only consumes them, so parity constraints apply
+to the emitted inventory/CBOM/report, not to this module's error messages.
+
+Glob matching for use.match.paths is hand-rolled here and mirrored in
+console/js/core.js (CQR.pactGlobToRegex): `**` spans path segments,
+`*` stays within one segment, `?` is one non-separator character.
+Matching is case-sensitive on both engines.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+from pathlib import Path
+
+PROGRAMME_SCHEMA = "cypqcready.pact-programme/1"
+PROGRAMME_FILENAME = "pact-programme.json"
+
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+PROVENANCE_VALUES = ("fictional", "operational")
+
+TOP_LEVEL_KEYS = {"$schema", "datasetId", "title", "provenance",
+                  "classification", "estates", "outcomes", "uses",
+                  "dependencies"}
+ESTATE_KEYS = {"id", "title", "owner", "scope", "exclusions"}
+OUTCOME_KEYS = {"id", "title", "owner", "protection", "consequences",
+                "protectionPeriod"}
+USE_KEYS = {"id", "title", "estateRef", "outcomeRefs", "purpose", "match"}
+DEPENDENCY_KEYS = {"id", "title", "useRefs", "controller", "internalOwner",
+                   "requiredCapability", "requiredBy", "supplierForecastBy",
+                   "supplierCommittedBy", "constraints", "updates"}
+MATCH_KEYS = {"paths", "ruleIds"}
+UPDATE_KEYS = {"at", "state", "rationale"}
+
+
+class ProgrammeError(ValueError):
+    """Raised for a malformed programme file (exit 1, not a crash)."""
+
+
+def _nonempty_string(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _string_list(value: object) -> bool:
+    return isinstance(value, list) and all(
+        _nonempty_string(v) for v in value)
+
+
+def _check_date(value: object, where: str, issues: list[str]) -> None:
+    if value is None:
+        return
+    if not isinstance(value, str) or not DATE_RE.match(value):
+        issues.append(f"{where}: date must be YYYY-MM-DD, got {value!r}")
+        return
+    try:
+        _dt.date.fromisoformat(value)
+    except ValueError:
+        issues.append(f"{where}: {value!r} is not a real calendar date")
+
+
+def _check_record_common(rec: object, where: str, issues: list[str]) -> None:
+    if not isinstance(rec, dict):
+        issues.append(f"{where}: must be an object")
+        return
+    rid = rec.get("id")
+    if not isinstance(rid, str) or not ID_RE.match(rid or ""):
+        issues.append(f"{where}.id: must match {ID_RE.pattern!r}, got {rid!r}")
+    if not _nonempty_string(rec.get("title")):
+        issues.append(f"{where}.title: must be a non-empty string")
+
+
+def validate_programme(data: object) -> list[str]:
+    """Full structural + semantic validation. Returns a list of issues;
+    an empty list means the programme is well-formed and internally
+    consistent."""
+    issues: list[str] = []
+    if not isinstance(data, dict):
+        return ["programme must contain a JSON object"]
+    if data.get("$schema") != PROGRAMME_SCHEMA:
+        issues.append(f"$schema must be {PROGRAMME_SCHEMA!r}, "
+                      f"got {data.get('$schema')!r}")
+    if not _nonempty_string(data.get("datasetId")):
+        issues.append("datasetId: must be a non-empty string")
+    if not _nonempty_string(data.get("title")):
+        issues.append("title: must be a non-empty string")
+    if data.get("provenance") is not None and \
+            data.get("provenance") not in PROVENANCE_VALUES:
+        issues.append(f"provenance must be one of {PROVENANCE_VALUES}, "
+                      f"got {data.get('provenance')!r}")
+    if data.get("classification") is not None and \
+            not _nonempty_string(data["classification"]):
+        issues.append("classification: must be a non-empty string when set")
+    unknown = set(data) - TOP_LEVEL_KEYS
+    if unknown:
+        issues.append(f"unknown top-level keys: {sorted(unknown)}")
+
+    # ---- records + the shared dataset-wide ID namespace
+    seen_ids: dict[str, str] = {}
+
+    def claim(rid: object, where: str) -> None:
+        if isinstance(rid, str) and ID_RE.match(rid):
+            if rid in seen_ids:
+                issues.append(f"{where}: id {rid!r} already used by "
+                              f"{seen_ids[rid]} (IDs share one namespace)")
+            else:
+                seen_ids[rid] = where
+
+    estates = data.get("estates") or []
+    outcomes = data.get("outcomes") or []
+    uses = data.get("uses") or []
+    dependencies = data.get("dependencies") or []
+    for key, value in (("estates", estates), ("outcomes", outcomes),
+                       ("uses", uses), ("dependencies", dependencies)):
+        if not isinstance(value, list):
+            issues.append(f"{key}: must be an array")
+
+    for i, est in enumerate(estates):
+        where = f"estates[{i}]"
+        _check_record_common(est, where, issues)
+        if isinstance(est, dict):
+            claim(est.get("id"), where)
+            for key in ("owner", "scope"):
+                if est.get(key) is not None and \
+                        not _nonempty_string(est[key]):
+                    issues.append(f"{where}.{key}: must be a non-empty "
+                                  f"string when set")
+            if est.get("exclusions") is not None and \
+                    not _string_list(est["exclusions"]):
+                issues.append(f"{where}.exclusions: must be an array of "
+                              f"non-empty strings")
+    for i, out in enumerate(outcomes):
+        where = f"outcomes[{i}]"
+        _check_record_common(out, where, issues)
+        if isinstance(out, dict):
+            claim(out.get("id"), where)
+            for key in ("owner", "protection", "consequences",
+                        "protectionPeriod"):
+                if out.get(key) is not None and \
+                        not _nonempty_string(out[key]):
+                    issues.append(f"{where}.{key}: must be a non-empty "
+                                  f"string when set")
+    for i, use in enumerate(uses):
+        where = f"uses[{i}]"
+        _check_record_common(use, where, issues)
+        if not isinstance(use, dict):
+            continue
+        claim(use.get("id"), where)
+        if not _nonempty_string(use.get("estateRef")):
+            issues.append(f"{where}.estateRef: must be a non-empty string")
+        refs = use.get("outcomeRefs")
+        if refs is not None and not _string_list(refs):
+            issues.append(f"{where}.outcomeRefs: must be an array of "
+                          f"non-empty strings")
+        if use.get("purpose") is not None and \
+                not _nonempty_string(use["purpose"]):
+            issues.append(f"{where}.purpose: must be a non-empty string "
+                          f"when set")
+        match = use.get("match")
+        if match is not None:
+            if not isinstance(match, dict):
+                issues.append(f"{where}.match: must be an object")
+            else:
+                unknown_m = set(match) - MATCH_KEYS
+                if unknown_m:
+                    issues.append(f"{where}.match: unknown keys "
+                                  f"{sorted(unknown_m)}")
+                paths = match.get("paths") or []
+                rule_ids = match.get("ruleIds") or []
+                if "paths" in match and not _string_list(paths):
+                    issues.append(f"{where}.match.paths: must be an array "
+                                  f"of non-empty strings")
+                if "ruleIds" in match and not _string_list(rule_ids):
+                    issues.append(f"{where}.match.ruleIds: must be an "
+                                  f"array of non-empty strings")
+                if not paths and not rule_ids:
+                    issues.append(f"{where}.match: needs at least one of "
+                                  f"paths / ruleIds")
+                for pat in (paths if isinstance(paths, list) else []):
+                    try:
+                        glob_to_regex(pat)
+                    except re.error as e:
+                        issues.append(f"{where}.match.paths: {pat!r} is "
+                                      f"not a valid glob ({e})")
+    for i, dep in enumerate(dependencies):
+        where = f"dependencies[{i}]"
+        _check_record_common(dep, where, issues)
+        if not isinstance(dep, dict):
+            continue
+        claim(dep.get("id"), where)
+        refs = dep.get("useRefs")
+        if not _string_list(refs) or not refs:
+            issues.append(f"{where}.useRefs: must be a non-empty array of "
+                          f"non-empty strings")
+        for key in ("controller", "internalOwner", "requiredCapability"):
+            if dep.get(key) is not None and not _nonempty_string(dep[key]):
+                issues.append(f"{where}.{key}: must be a non-empty string "
+                              f"when set")
+        for key in ("requiredBy", "supplierForecastBy",
+                    "supplierCommittedBy"):
+            _check_date(dep.get(key), f"{where}.{key}", issues)
+        if dep.get("constraints") is not None and \
+                not _string_list(dep["constraints"]):
+            issues.append(f"{where}.constraints: must be an array of "
+                          f"non-empty strings")
+        updates = dep.get("updates")
+        if updates is not None:
+            if not isinstance(updates, list):
+                issues.append(f"{where}.updates: must be an array")
+            else:
+                for j, upd in enumerate(updates):
+                    uwhere = f"{where}.updates[{j}]"
+                    if not isinstance(upd, dict):
+                        issues.append(f"{uwhere}: must be an object")
+                        continue
+                    unknown_u = set(upd) - UPDATE_KEYS
+                    if unknown_u:
+                        issues.append(f"{uwhere}: unknown keys "
+                                      f"{sorted(unknown_u)}")
+                    if not _nonempty_string(upd.get("at")):
+                        issues.append(f"{uwhere}.at: must be a non-empty "
+                                      f"timestamp")
+                    if not _nonempty_string(upd.get("state")):
+                        issues.append(f"{uwhere}.state: must be a "
+                                      f"non-empty string")
+                    if upd.get("rationale") is not None and \
+                            not _nonempty_string(upd["rationale"]):
+                        issues.append(f"{uwhere}.rationale: must be a "
+                                      f"non-empty string when set")
+
+    # ---- referential integrity (PACT record-check analogue)
+    estate_ids = {e.get("id") for e in estates
+                  if isinstance(e, dict) and isinstance(e.get("id"), str)}
+    outcome_ids = {o.get("id") for o in outcomes
+                   if isinstance(o, dict) and isinstance(o.get("id"), str)}
+    use_ids = {u.get("id") for u in uses
+               if isinstance(u, dict) and isinstance(u.get("id"), str)}
+    for i, use in enumerate(uses):
+        if not isinstance(use, dict):
+            continue
+        where = f"uses[{i}]"
+        if isinstance(use.get("estateRef"), str) and \
+                use["estateRef"] not in estate_ids:
+            issues.append(f"{where}.estateRef: {use['estateRef']!r} does "
+                          f"not resolve to any estate")
+        for ref in (use.get("outcomeRefs") or []):
+            if isinstance(ref, str) and ref not in outcome_ids:
+                issues.append(f"{where}.outcomeRefs: {ref!r} does not "
+                              f"resolve to any outcome")
+    for i, dep in enumerate(dependencies):
+        if not isinstance(dep, dict):
+            continue
+        for ref in (dep.get("useRefs") or []):
+            if isinstance(ref, str) and ref not in use_ids:
+                issues.append(f"dependencies[{i}].useRefs: {ref!r} does "
+                              f"not resolve to any use")
+
+    return issues
+
+
+def structural_issues(data: object) -> list[str]:
+    """Light checks for `validate` without a profile (document shape only)."""
+    if not isinstance(data, dict):
+        return ["programme must contain a JSON object"]
+    issues: list[str] = []
+    if data.get("$schema") != PROGRAMME_SCHEMA:
+        issues.append(f"$schema must be {PROGRAMME_SCHEMA!r}, "
+                      f"got {data.get('$schema')!r}")
+    if not _nonempty_string(data.get("datasetId")):
+        issues.append("datasetId: must be a non-empty string")
+    if not _nonempty_string(data.get("title")):
+        issues.append("title: must be a non-empty string")
+    return issues
+
+
+# --------------------------------------------------------------- glob engine
+# Mirrored in console/js/core.js (CQR.pactGlobToRegex / CQR.pactPathMatches).
+# `**` spans separators, `*` and `?` do not; everything else is literal.
+
+def glob_to_regex(pattern: str) -> "re.Pattern[str]":
+    # `**` spans path segments; `*` stays within one; `?` is exactly one
+    # non-separator character. Everything else is literal (escaped).
+    out = []
+    for ch in pattern:
+        if ch in ("*", "?"):
+            out.append(ch)
+        else:
+            out.append(re.escape(ch))
+    src = "".join(out)
+    src = (src.replace("**", "\x00")
+              .replace("*", "[^/]*")
+              .replace("?", "[^/]")
+              .replace("\x00", ".*"))
+    return re.compile(src + "$")
+
+
+def path_matches(patterns: list[str], path: str) -> bool:
+    return any(glob_to_regex(p).match(path) for p in patterns)
+
+
+def use_matches_finding(use: dict, finding: dict) -> bool:
+    """A use with match rules claims a finding when the finding satisfies
+    every dimension the use constrains (paths and/or ruleIds); a use
+    without match rules is organisational context and claims nothing."""
+    match = use.get("match")
+    if not isinstance(match, dict):
+        return False
+    paths = match.get("paths") or []
+    rule_ids = match.get("ruleIds") or []
+    if not paths and not rule_ids:
+        return False
+    if paths and not path_matches(paths, str(finding.get("file", ""))):
+        return False
+    if rule_ids and finding.get("ruleId") not in rule_ids:
+        return False
+    return True
+
+
+# --------------------------------------------------------------- attribution
+
+def attribute_findings(programme: dict,
+                       findings: list[dict]) -> dict[str, dict]:
+    """finding id -> {uses, estates, outcomes}, programme order preserved.
+    A finding claimed by several uses appears under each (a shared
+    component can legitimately serve several uses); estates are the
+    deduplicated estates of those uses."""
+    uses = programme.get("uses") or []
+    estate_of = {}
+    for u in uses:
+        if isinstance(u, dict):
+            estate_of[u.get("id")] = u.get("estateRef")
+
+    result: dict[str, dict] = {}
+    for f in findings:
+        hit_uses: list[str] = []
+        for u in uses:
+            if isinstance(u, dict) and use_matches_finding(u, f):
+                uid = u.get("id")
+                if uid and uid not in hit_uses:
+                    hit_uses.append(uid)
+        if not hit_uses:
+            continue
+        estates: list[str] = []
+        for uid in hit_uses:
+            ref = estate_of.get(uid)
+            if ref and ref not in estates:
+                estates.append(ref)
+        uses_by_id = _uses_by_id(uses)
+        outcomes: list[str] = []
+        for uid in hit_uses:
+            for ref in ((uses_by_id.get(uid) or {}).get("outcomeRefs")
+                        or []):
+                if ref not in outcomes:
+                    outcomes.append(ref)
+        result[f["id"]] = {"uses": hit_uses, "estates": estates,
+                           "outcomes": outcomes}
+    return result
+
+
+def _uses_by_id(uses: list) -> dict:
+    return {u.get("id"): u for u in uses if isinstance(u, dict)}
+
+
+def asset_attributions(programme: dict, assets: list[dict],
+                       by_finding: dict[str, dict] | None = None,
+                       findings: list[dict] | None = None) -> dict[str, dict]:
+    """asset id -> {estates, uses, outcomes} — union of the attributions
+    of the asset's findings. `by_finding` may be passed when already
+    computed (attribute_findings); otherwise it is derived from
+    `findings`."""
+    if by_finding is None:
+        if findings is None:
+            raise TypeError("asset_attributions needs by_finding or findings")
+        by_finding = attribute_findings(programme, findings)
+    out: dict[str, dict] = {}
+    for a in assets:
+        estates: list[str] = []
+        uses: list[str] = []
+        outcomes: list[str] = []
+        for fid in a.get("findingIds", []):
+            att = by_finding.get(fid)
+            if not att:
+                continue
+            for key, bag in (("estates", estates), ("uses", uses),
+                             ("outcomes", outcomes)):
+                for v in att[key]:
+                    if v not in bag:
+                        bag.append(v)
+        if estates or uses or outcomes:
+            out[a["id"]] = {"estates": estates, "uses": uses,
+                            "outcomes": outcomes}
+    return out
+
+
+def build_pact_block(programme: dict, findings: list[dict],
+                     assets: list[dict]) -> dict:
+    """The inventory['pact'] block. Pure function of (programme, findings,
+    assets) so both engines can emit it byte-identically."""
+    by_finding = attribute_findings(programme, findings)
+    per_asset = asset_attributions(programme, assets, by_finding=by_finding)
+
+    estates_out = []
+    for est in programme.get("estates") or []:
+        eid = est.get("id")
+        est_findings = [f for f in findings
+                        if eid in by_finding.get(f["id"], {}).get("estates",
+                                                                  [])]
+        est_assets = [a for a in assets
+                      if eid in per_asset.get(a["id"], {}).get("estates",
+                                                               [])]
+        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0,
+                  "info": 0}
+        for f in est_findings:
+            sev = f.get("severity")
+            if sev in counts:
+                counts[sev] += 1
+        estates_out.append({
+            "id": eid,
+            "title": est.get("title"),
+            "owner": est.get("owner"),
+            "findings": len(est_findings),
+            "assets": len(est_assets),
+            "severityCounts": counts,
+        })
+
+    uses_out = []
+    for u in programme.get("uses") or []:
+        uid = u.get("id")
+        uses_out.append({
+            "id": uid,
+            "title": u.get("title"),
+            "estateRef": u.get("estateRef"),
+            "outcomeRefs": list(u.get("outcomeRefs") or []),
+            "findings": sum(1 for f in findings
+                            if uid in by_finding.get(f["id"], {})
+                            .get("uses", [])),
+        })
+
+    outcomes_out = []
+    for out in programme.get("outcomes") or []:
+        oid = out.get("id")
+        outcomes_out.append({
+            "id": oid,
+            "title": out.get("title"),
+            "owner": out.get("owner"),
+            "uses": [u.get("id") for u in (programme.get("uses") or [])
+                     if isinstance(u, dict)
+                     and oid in (u.get("outcomeRefs") or [])],
+        })
+
+    deps_out = []
+    for dep in programme.get("dependencies") or []:
+        lag = None
+        req, fc = dep.get("requiredBy"), dep.get("supplierForecastBy")
+        if isinstance(req, str) and isinstance(fc, str) and \
+                DATE_RE.match(req) and DATE_RE.match(fc):
+            try:
+                lag = (_dt.date.fromisoformat(fc)
+                       - _dt.date.fromisoformat(req)).days
+            except ValueError:
+                lag = None
+        deps_out.append({
+            "id": dep.get("id"),
+            "title": dep.get("title"),
+            "useRefs": list(dep.get("useRefs") or []),
+            "controller": dep.get("controller"),
+            "internalOwner": dep.get("internalOwner"),
+            "requiredCapability": dep.get("requiredCapability"),
+            "requiredBy": req,
+            "supplierForecastBy": fc,
+            "supplierCommittedBy": dep.get("supplierCommittedBy"),
+            "forecastLagDays": lag,
+            "updates": list(dep.get("updates") or []),
+        })
+
+    assigned = len(by_finding)
+    unassigned_assets = sum(1 for a in assets if a["id"] not in per_asset)
+    return {
+        "programme": {
+            "datasetId": programme.get("datasetId"),
+            "title": programme.get("title"),
+            "provenance": programme.get("provenance") or "operational",
+            "classification": programme.get("classification"),
+        },
+        "estates": estates_out,
+        "outcomes": outcomes_out,
+        "uses": uses_out,
+        "unassigned": {
+            "findings": len(findings) - assigned,
+            "assets": unassigned_assets,
+        },
+        "dependencies": deps_out,
+        # Per-asset attribution (only assets with at least one attributed
+        # finding, in asset order) so emitters read it without recomputing
+        # match rules.
+        "assets": [
+            {"id": a["id"],
+             "estates": per_asset[a["id"]]["estates"],
+             "uses": per_asset[a["id"]]["uses"],
+             "outcomes": per_asset[a["id"]]["outcomes"]}
+            for a in assets if a["id"] in per_asset
+        ],
+    }
+
+
+# ------------------------------------------------------------------- loading
+
+def load_programme(explicit: str | None = None,
+                   target: str | None = None) -> dict | None:
+    """Load and fully validate a programme file. Auto-discovery mirrors
+    config.load_config: explicit --programme path, else
+    pact-programme.json in the target directory, else in the CWD.
+    A missing file returns None (never an error); an explicit path that
+    does not exist, or any validation issue, raises ProgrammeError."""
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit))
+    else:
+        if target:
+            p = Path(target)
+            base = p if p.is_dir() else p.parent
+            candidates.append(base / PROGRAMME_FILENAME)
+        candidates.append(Path.cwd() / PROGRAMME_FILENAME)
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            raise ProgrammeError(f"{path}: invalid JSON: {e}") from e
+        issues = validate_programme(data)
+        if issues:
+            raise ProgrammeError(f"{path}: " + "; ".join(issues))
+        return data
+    if explicit:
+        raise ProgrammeError(f"programme file not found: {explicit}")
+    return None

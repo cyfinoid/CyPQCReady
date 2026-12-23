@@ -117,11 +117,36 @@ def _asset_description(asset: dict) -> str:
     return head[:512]
 
 
+def _pact_properties(asset: dict, per_asset: dict) -> list[dict]:
+    """cypqcready:pact:* properties for an attributed asset (plan Phase B).
+    Empty when the asset has no attribution — unmatched findings stay
+    unassigned, they are never guessed onto an estate."""
+    att = per_asset.get(asset["id"])
+    if not att:
+        return []
+    props: list[dict] = []
+    if att["estates"]:
+        props.append({"name": "cypqcready:pact:estate",
+                      "value": ", ".join(att["estates"])})
+    if att["uses"]:
+        props.append({"name": "cypqcready:pact:use",
+                      "value": ", ".join(att["uses"])})
+    if att["outcomes"]:
+        props.append({"name": "cypqcready:pact:outcomes",
+                      "value": ", ".join(att["outcomes"])})
+    return props
+
+
 def build_components(inventory: dict, spec_version: str = "1.7") -> list[dict]:
     """One CycloneDX component per inventoried crypto asset."""
     is_16 = spec_version == "1.6"
     by_id = {f["id"]: f for f in inventory["findings"]}
     org = (inventory.get("meta") or {}).get("org") or {}
+    # Per-asset PACT attribution comes precomputed in the inventory's pact
+    # block (see pact.build_pact_block) — emitters never re-run match rules.
+    per_asset: dict = {a["id"]: a
+                       for a in (inventory.get("pact") or {}).get("assets")
+                       or []}
     ref_by_asset = {"cqr:crypto:" + slugify(a["id"]): a["id"]
                     for a in inventory["assets"]}
     components = []
@@ -243,6 +268,7 @@ def build_components(inventory: dict, spec_version: str = "1.7") -> list[dict]:
                                "value": entry.get("oid") or certin.UNKNOWN})
 
         properties += certin.certin_properties(asset, org)
+        properties += _pact_properties(asset, per_asset)
         properties += extra_props
 
         comp = {
@@ -277,6 +303,10 @@ def _target_component(inventory: dict) -> dict:
         {"name": "cypqcready:certin:authorOfData",
          "value": (org.get("author") or {}).get("name") or certin.UNKNOWN},
     ]
+    pact_block = inventory.get("pact") or {}
+    if pact_block.get("programme"):
+        props.append({"name": "cypqcready:pact:dataset",
+                      "value": pact_block["programme"]["datasetId"]})
     comp = {
         "type": "application",
         "bom-ref": "cqr:target",

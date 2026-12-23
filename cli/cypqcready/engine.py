@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
 from . import asn1min
+from . import pact as _pact
 from .util import fnv1a32, truncate
 
 SEVERITY_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
@@ -648,7 +649,8 @@ class Engine:
 
     def build_inventory(self, findings: list[dict], stats: dict,
                         now_iso: str, org: dict | None = None,
-                        bom: dict | None = None) -> dict:
+                        bom: dict | None = None,
+                        programme: dict | None = None) -> dict:
         # Global deterministic order: independent of file-walk order, and
         # mirrored by core.js so both engines emit identical documents.
         findings = sorted(findings, key=lambda f: (
@@ -676,9 +678,13 @@ class Engine:
             "findings": findings,
             "roadmap": self.build_roadmap(findings),
             "timeline": self.registry.get("ir8547Timeline", []),
-            # Curated vulndb (CERT-In 7.1.7/8.4.1.7) — carried so emitters
-            # stay pure functions of the inventory. Synced by sync_data.
             "vulndb": self.vulndb,
+            # PACT programme context (docs/pact-plan.md Phase B): summary
+            # block when a programme file is loaded, null otherwise. Both
+            # engines build it identically so emitters stay pure functions
+            # of the inventory.
+            "pact": _pact.build_pact_block(programme, findings, assets)
+            if programme else None,
         }
 
 

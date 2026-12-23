@@ -690,7 +690,7 @@
   };
 
   Engine.prototype.buildInventory = function (findings, stats, nowIso,
-                                              org, bom) {
+                                              org, bom, programme) {
     var sorted = CQR.sortFindings(findings);
     var assets = this.buildAssets(sorted);
     var readiness = this.buildReadiness(sorted, stats);
@@ -721,6 +721,9 @@
       roadmap: this.buildRoadmap(sorted),
       timeline: (this.registry && this.registry.ir8547Timeline) || [],
       vulndb: this.vulndb || { entries: [] },
+      // PACT programme context (plan Phase B): mirror of engine.py.
+      pact: programme ? CQR.pactBuildBlock(programme, sorted, assets)
+        : null,
     };
   };
 
@@ -1332,6 +1335,228 @@
     return null;
   };
 
+  // ----------------------------------------------------- PACT programme
+  // Mirror of cli/cypqcready/pact.py (plan Phase B): glob matching,
+  // attribution, inventory block. The two engines must emit identical
+  // documents, so every default and ordering rule is mirrored here.
+  //
+  // Glob semantics: `**` spans path segments, `*` and `?` stay within one;
+  // matching is case-sensitive. Matching rules: a use claims a finding
+  // when the finding satisfies every dimension the use constrains; a use
+  // without match rules claims nothing. Unmatched findings stay
+  // unassigned — never guessed onto an estate.
+
+  CQR.pactGlobEscape = function (text) {
+    return String(text).replace(/[^A-Za-z0-9_]/g, function (ch) {
+      return "\\" + ch;
+    });
+  };
+
+  CQR.pactGlobToRegex = function (pattern) {
+    var out = [];
+    for (var i = 0; i < pattern.length; i++) {
+      var ch = pattern[i];
+      out.push((ch === "*" || ch === "?") ? ch : CQR.pactGlobEscape(ch));
+    }
+    // collapse star runs: ** → any, * → within-segment, ? → one char
+    var src = out.join("").split("**").join("\x00")
+      .split("*").join("[^/]*").split("?").join("[^/]")
+      .split("\x00").join(".*");
+    return new RegExp("^" + src + "$");
+  };
+
+  CQR.pactPathMatches = function (patterns, path) {
+    return patterns.some(function (p) {
+      return CQR.pactGlobToRegex(p).test(path);
+    });
+  };
+
+  CQR.pactUseMatches = function (use, finding) {
+    var match = use && use.match;
+    if (!match || typeof match !== "object") return false;
+    var paths = match.paths || [];
+    var ruleIds = match.ruleIds || [];
+    if (!paths.length && !ruleIds.length) return false;
+    if (paths.length && !CQR.pactPathMatches(paths, String(finding.file || ""))) {
+      return false;
+    }
+    if (ruleIds.length && ruleIds.indexOf(finding.ruleId) === -1) {
+      return false;
+    }
+    return true;
+  };
+
+  CQR.pactAttributeFindings = function (programme, findings) {
+    var uses = (programme && programme.uses) || [];
+    var estateOf = {}, usesById = {};
+    uses.forEach(function (u) {
+      if (u && u.id != null) {
+        estateOf[u.id] = u.estateRef;
+        usesById[u.id] = u;
+      }
+    });
+    var result = {};
+    (findings || []).forEach(function (f) {
+      var hitUses = [];
+      uses.forEach(function (u) {
+        if (u && CQR.pactUseMatches(u, f) &&
+            hitUses.indexOf(u.id) === -1) {
+          hitUses.push(u.id);
+        }
+      });
+      if (!hitUses.length) return;
+      var estates = [];
+      hitUses.forEach(function (uid) {
+        var ref = estateOf[uid];
+        if (ref && estates.indexOf(ref) === -1) estates.push(ref);
+      });
+      var outcomes = [];
+      hitUses.forEach(function (uid) {
+        (((usesById[uid] || {}).outcomeRefs) || []).forEach(function (ref) {
+          if (outcomes.indexOf(ref) === -1) outcomes.push(ref);
+        });
+      });
+      result[f.id] = { uses: hitUses, estates: estates, outcomes: outcomes };
+    });
+    return result;
+  };
+
+  CQR.pactAssetAttributions = function (programme, assets, byFinding,
+                                        findings) {
+    if (!byFinding) byFinding = CQR.pactAttributeFindings(programme,
+      findings || []);
+    var out = {};
+    (assets || []).forEach(function (a) {
+      var estates = [], uses = [], outcomes = [];
+      (a.findingIds || []).forEach(function (fid) {
+        var att = byFinding[fid];
+        if (!att) return;
+        [["estates", estates], ["uses", uses],
+         ["outcomes", outcomes]].forEach(function (pair) {
+          att[pair[0]].forEach(function (v) {
+            if (pair[1].indexOf(v) === -1) pair[1].push(v);
+          });
+        });
+      });
+      if (estates.length || uses.length || outcomes.length) {
+        out[a.id] = { estates: estates, uses: uses, outcomes: outcomes };
+      }
+    });
+    return out;
+  };
+
+  CQR.pactValidDate = function (value) {
+    if (typeof value !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    var y = parseInt(value.slice(0, 4), 10);
+    var m = parseInt(value.slice(5, 7), 10);
+    var d = parseInt(value.slice(8, 10), 10);
+    if (m < 1 || m > 12 || d < 1) return false;
+    var dim = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+    if (m === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0)) {
+      dim = 29;
+    }
+    return d <= dim;
+  };
+
+  CQR.pactBuildBlock = function (programme, findings, assets) {
+    var byFinding = CQR.pactAttributeFindings(programme, findings);
+    var perAsset = CQR.pactAssetAttributions(programme, assets, byFinding);
+    function nn(v) { return v === undefined ? null : v; }
+    var estatesOut = (((programme && programme.estates) || [])).map(
+      function (est) {
+        var eid = est.id;
+        var estFindings = findings.filter(function (f) {
+          var att = byFinding[f.id];
+          return att && att.estates.indexOf(eid) !== -1;
+        });
+        var estAssets = (assets || []).filter(function (a) {
+          var att = perAsset[a.id];
+          return att && att.estates.indexOf(eid) !== -1;
+        });
+        var counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+        estFindings.forEach(function (f) {
+          if (counts[f.severity] != null) counts[f.severity]++;
+        });
+        return {
+          id: nn(eid), title: nn(est.title), owner: nn(est.owner),
+          findings: estFindings.length, assets: estAssets.length,
+          severityCounts: counts,
+        };
+      });
+    var usesOut = (((programme && programme.uses) || [])).map(function (u) {
+      return {
+        id: nn(u.id), title: nn(u.title), estateRef: nn(u.estateRef),
+        outcomeRefs: (u.outcomeRefs || []).slice(),
+        findings: findings.filter(function (f) {
+          var att = byFinding[f.id];
+          return att && att.uses.indexOf(u.id) !== -1;
+        }).length,
+      };
+    });
+    var outcomesOut = (((programme && programme.outcomes) || [])).map(
+      function (out) {
+        return {
+          id: nn(out.id), title: nn(out.title), owner: nn(out.owner),
+          uses: (((programme && programme.uses) || [])).filter(function (u) {
+            return u && (u.outcomeRefs || []).indexOf(out.id) !== -1;
+          }).map(function (u) { return u.id; }),
+        };
+      });
+    var depsOut = (((programme && programme.dependencies) || [])).map(
+      function (dep) {
+        var lag = null;
+        var req = dep.requiredBy, fc = dep.supplierForecastBy;
+        if (CQR.pactValidDate(req) && CQR.pactValidDate(fc)) {
+          lag = Math.round(
+            (Date.UTC(parseInt(fc.slice(0, 4), 10),
+              parseInt(fc.slice(5, 7), 10) - 1, parseInt(fc.slice(8, 10), 10))
+              - Date.UTC(parseInt(req.slice(0, 4), 10),
+                parseInt(req.slice(5, 7), 10) - 1,
+                parseInt(req.slice(8, 10), 10))) / 86400000);
+        }
+        return {
+          id: nn(dep.id), title: nn(dep.title),
+          useRefs: (dep.useRefs || []).slice(),
+          controller: nn(dep.controller),
+          internalOwner: nn(dep.internalOwner),
+          requiredCapability: nn(dep.requiredCapability),
+          requiredBy: nn(req), supplierForecastBy: nn(fc),
+          supplierCommittedBy: nn(dep.supplierCommittedBy),
+          forecastLagDays: lag,
+          updates: (dep.updates || []).slice(),
+        };
+      });
+    var assigned = Object.keys(byFinding).length;
+    var unassignedAssets = (assets || []).filter(function (a) {
+      return !perAsset[a.id];
+    }).length;
+    var assetsOut = (assets || []).filter(function (a) {
+      return !!perAsset[a.id];
+    }).map(function (a) {
+      var att = perAsset[a.id];
+      return { id: a.id, estates: att.estates, uses: att.uses,
+        outcomes: att.outcomes };
+    });
+    return {
+      programme: {
+        datasetId: nn(programme && programme.datasetId),
+        title: nn(programme && programme.title),
+        provenance: (programme && programme.provenance) || "operational",
+        classification: nn(programme && programme.classification),
+      },
+      estates: estatesOut,
+      outcomes: outcomesOut,
+      uses: usesOut,
+      unassigned: {
+        findings: findings.length - assigned,
+        assets: unassignedAssets,
+      },
+      dependencies: depsOut,
+      assets: assetsOut,
+    };
+  };
+
   CQR.emitCdx = function (inventory, specVersion) {
     specVersion = specVersion || "1.7";
     var is16 = specVersion === "1.6";
@@ -1364,6 +1589,13 @@
       if (alg && alg.indexOf("P-") === 0) return "ECDSA-" + alg.slice(2);
       return null;
     }
+
+    // Per-asset PACT attribution precomputed in the inventory's pact
+    // block (mirror of emit_cdx.build_components).
+    var perAssetPact = {};
+    ((inventory.pact && inventory.pact.assets) || []).forEach(function (a) {
+      perAssetPact[a.id] = a;
+    });
 
     var refs = [];
     var components = inventory.assets.map(function (asset) {
@@ -1471,6 +1703,23 @@
       }
 
       properties = properties.concat(CQR.certinProperties(asset, org));
+      // cypqcready:pact:* attribution properties (mirror of
+      // emit_cdx._pact_properties; empty when unassigned).
+      var pactAtt = perAssetPact[asset.id];
+      if (pactAtt) {
+        if (pactAtt.estates.length) {
+          properties.push({ name: "cypqcready:pact:estate",
+            value: pactAtt.estates.join(", ") });
+        }
+        if (pactAtt.uses.length) {
+          properties.push({ name: "cypqcready:pact:use",
+            value: pactAtt.uses.join(", ") });
+        }
+        if (pactAtt.outcomes.length) {
+          properties.push({ name: "cypqcready:pact:outcomes",
+            value: pactAtt.outcomes.join(", ") });
+        }
+      }
       properties = properties.concat(extraProps);
 
       var occ = [];
@@ -1541,6 +1790,10 @@
       { name: "cypqcready:certin:authorOfData",
         value: (author && author.name) || CERTIN_UNKNOWN },
     ];
+    if (inventory.pact && inventory.pact.programme) {
+      targetProps.push({ name: "cypqcready:pact:dataset",
+        value: inventory.pact.programme.datasetId });
+    }
     var targetComp = {
       type: "application",
       "bom-ref": "cqr:target",
@@ -2352,6 +2605,69 @@
     L.push("");
   }
 
+  function pactProgrammeSection(inventory, L) {
+    // Mirror of emit_report.py _pact_programme_section.
+    var pact = inventory.pact;
+    if (!pact || !pact.programme) return;
+    var prog = pact.programme;
+    L.push("## PACT programme context");
+    L.push("");
+    L.push("- Programme: " + prog.title + " (`" + prog.datasetId +
+      "`) \u2014 provenance: " + prog.provenance +
+      ", classification: " + (prog.classification || "\u2014") + "");
+    var findingsTotal = (inventory.findings || []).length;
+    var assigned = findingsTotal - pact.unassigned.findings;
+    var assetsTotal = (inventory.assets || []).length;
+    L.push("- " + pact.estates.length + " estate(s) \u00b7 " +
+      pact.outcomes.length + " outcome(s) \u00b7 " + pact.uses.length +
+      " use(s) \u00b7 " + pact.dependencies.length +
+      " dependency(ies) \u2014 attribution: " + assigned + " of " +
+      findingsTotal + " finding(s) assigned to estates (" +
+      pact.unassigned.assets + " of " + assetsTotal +
+      " asset(s) unassigned)");
+    L.push("");
+    if (pact.estates.length) {
+      L.push("### Estates");
+      L.push("");
+      L.push("| Estate | Owner | Findings | Assets | crit | high | med | low | info |");
+      L.push("|---|---|---:|---:|---:|---:|---:|---:|---:|");
+      pact.estates.forEach(function (est) {
+        var sc = est.severityCounts;
+        L.push("| " + est.title + " (" + est.id + ") | " +
+          (est.owner || "\u2014") + " | " + est.findings + " | " +
+          est.assets + " | " + sc.critical + " | " + sc.high + " | " +
+          sc.medium + " | " + sc.low + " | " + sc.info + " |");
+      });
+      L.push("");
+    }
+    if (pact.dependencies.length) {
+      L.push("### Dependencies");
+      L.push("");
+      L.push("Three dates stay separate (PACT discipline): what the " +
+        "bank needs, the supplier's forecast, and an agreed commitment.");
+      L.push("");
+      L.push("| Dependency | Controller | Internal owner | Required by | Forecast | Committed | Lag |");
+      L.push("|---|---|---|---|---|---|---:|");
+      pact.dependencies.forEach(function (dep) {
+        var lag = dep.forecastLagDays;
+        var lagDisp = lag === null || lag === undefined
+          ? "\u2014"
+          : (lag >= 0 ? "+" : "") + lag + "d";
+        L.push("| " + dep.title + " (" + dep.id + ") | " +
+          (dep.controller || "\u2014") + " | " +
+          (dep.internalOwner || "\u2014") + " | " +
+          (dep.requiredBy || "\u2014") + " | " +
+          (dep.supplierForecastBy || "\u2014") + " | " +
+          (dep.supplierCommittedBy || "\u2014") + " | " + lagDisp + " |");
+      });
+      L.push("");
+    }
+    L.push("Programme file format and examples: " +
+      "docs/pact-companion.md \u00b7 example: " +
+      "examples/pact-programme.example.json.");
+    L.push("");
+  }
+
   CQR.emitReport = function (inventory) {
     var r = inventory.readiness;
     var L = [];
@@ -2436,6 +2752,7 @@
     L.push("");
     certinReportSection(inventory, L).forEach(function (line) { L.push(line); });
     pactReportSection(inventory, L);
+    pactProgrammeSection(inventory, L);
     L.push("## Methodology & limitations");
     L.push("");
     L.push("Scoring: `score = max(0, 100 - (25·critical + 10·high + 4·medium + 1·low))`; " +
@@ -2514,6 +2831,9 @@
   CQR.detectFormat = function (doc) {
     if (!doc || typeof doc !== "object") return "unknown";
     if (doc.bomFormat === "CycloneDX" || doc.bomFormat === "CBOM") return "cbom";
+    if (String(doc.$schema || "").indexOf("cypqcready.pact-programme") === 0) {
+      return "pact-programme";
+    }
     if (doc["@graph"]) return "spdx";
     if (Array.isArray(doc.results) && doc.results.length &&
         doc.results[0].check_id !== undefined) return "semgrep";

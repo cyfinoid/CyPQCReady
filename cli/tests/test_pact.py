@@ -1,8 +1,8 @@
-"""PACT programme-contribution tests (docs/pact-plan.md Phase A).
+"""PACT tests (docs/pact-plan.md): Phase A activity map + Phase B
+programme context (estates/outcomes/uses/dependencies + attribution).
 
-Covers data/pact-map.json integrity, the report section it drives, and the
-selftest integrity checks. Console byte-parity for the same section is
-asserted by the e2e TestDeepParity suite.
+Console byte-parity for both is asserted by the e2e TestDeepParity suite
+(plus a dedicated programme parity test).
 """
 
 import io
@@ -12,19 +12,42 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 import cypqcready
 from cypqcready import cli, load_pact_map
-from cypqcready.emit_report import emit as emit_report
+from cypqcready import emit_cdx, emit_report
+from cypqcready import pact as pact_mod
 from cypqcready.engine import Engine
+from cypqcready.pact import (ProgrammeError, attribute_findings,
+                             load_programme, use_matches_finding,
+                             validate_programme)
 
 DEMO = Path(__file__).resolve().parents[2] / "examples" / "demo-app"
+EXAMPLE_PROGRAMME = (Path(__file__).resolve().parents[2] / "examples" /
+                     "pact-programme.example.json")
+
+VALID_PROGRAMME = {
+    "$schema": "cypqcready.pact-programme/1",
+    "datasetId": "demo",
+    "title": "Demo programme",
+    "estates": [{"id": "e1", "title": "Estate one"}],
+    "outcomes": [{"id": "o1", "title": "Outcome one"}],
+    "uses": [{"id": "u1", "title": "Use one", "estateRef": "e1",
+              "outcomeRefs": ["o1"],
+              "match": {"paths": ["src/**"], "ruleIds": ["CQR-RSA-USE"]}}],
+    "dependencies": [{"id": "d1", "title": "Dep one", "useRefs": ["u1"],
+                      "requiredBy": "2027-03-31",
+                      "supplierForecastBy": "2027-04-15"}],
+}
 
 
-def _demo_inventory():
+def _demo_inventory(programme=None):
     from cypqcready import load_registry, load_rules, load_vulndb
     engine = Engine(load_registry(), load_rules(), load_vulndb())
     findings, stats = engine.scan_root(str(DEMO))
-    return engine.build_inventory(findings, stats, "2026-12-23T00:00:00Z")
+    return engine.build_inventory(findings, stats, "2026-12-23T00:00:00Z",
+                                  programme=programme)
 
 
 class TestPactMap(unittest.TestCase):
@@ -73,7 +96,7 @@ class TestReportSection(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.inventory = _demo_inventory()
-        cls.report = emit_report(cls.inventory)
+        cls.report = emit_report.emit(cls.inventory)
 
     def test_section_present_with_count(self):
         self.assertIn("## PACT programme contribution", self.report)
@@ -98,8 +121,8 @@ class TestReportSection(unittest.TestCase):
         self.assertEqual(pos, sorted(pos))
 
     def test_deterministic(self):
-        self.assertEqual(emit_report(self.inventory),
-                         emit_report(self.inventory))
+        self.assertEqual(emit_report.emit(self.inventory),
+                         emit_report.emit(self.inventory))
 
     def test_links_to_plan_and_guide(self):
         self.assertIn("docs/pact-plan.md", self.report)
@@ -110,9 +133,325 @@ class TestReportSection(unittest.TestCase):
         # sections (CERT-In + PACT) catch read failures and emit a notice.
         with mock.patch.object(Path, "read_text",
                                side_effect=OSError("gone")):
-            report = emit_report(self.inventory)
+            report = emit_report.emit(self.inventory)
         self.assertIn("PACT activity map", report)
         self.assertIn("not", report)
+
+
+class TestGlobMatching(unittest.TestCase):
+    def test_glob_semantics(self):
+        # ** spans segments; * and ? stay within one (both engines mirror
+        # this exactly — the e2e parity test exercises the JS side).
+        self.assertTrue(pact_mod.path_matches(["src/**"], "src/a/b/c.py"))
+        self.assertFalse(pact_mod.path_matches(["src/**"], "docs/src/a.py"))
+        self.assertTrue(pact_mod.path_matches(["config/*"], "config/nginx.conf"))
+        self.assertFalse(pact_mod.path_matches(["config/*"], "config/sub/n.conf"))
+        self.assertTrue(pact_mod.path_matches(["app/payments?.py"], "app/payments1.py"))
+        self.assertFalse(pact_mod.path_matches(["app/payments?.py"], "app/payments.py"))
+        self.assertTrue(pact_mod.path_matches(["a.b"], "a.b"))
+        self.assertFalse(pact_mod.path_matches(["a.b"], "axb"))  # dot escaped
+
+    def test_use_matches_finding_semantics(self):
+        finding = {"file": "src/a.py", "ruleId": "CQR-RSA-USE"}
+        both = {"paths": ["src/**"], "ruleIds": ["CQR-RSA-USE"]}
+        path_only = {"paths": ["src/**"]}
+        rule_only = {"ruleIds": ["CQR-RSA-USE"]}
+        other_rule = {"ruleIds": ["CQR-DES"]}
+        no_match = {}
+        self.assertTrue(use_matches_finding({"match": both}, finding))
+        self.assertTrue(use_matches_finding({"match": path_only}, finding))
+        self.assertTrue(use_matches_finding({"match": rule_only}, finding))
+        self.assertFalse(use_matches_finding({"match": other_rule}, finding))
+        self.assertFalse(use_matches_finding(no_match, finding))
+        self.assertFalse(use_matches_finding({}, finding))
+        # both dimensions must hold when both are constrained
+        self.assertFalse(use_matches_finding(
+            {"match": both}, {"file": "docs/a.py", "ruleId": "CQR-RSA-USE"}))
+
+
+class TestAttribution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.programme = json.loads(EXAMPLE_PROGRAMME.read_text())
+        cls.inventory = _demo_inventory(cls.programme)
+        cls.by_finding = attribute_findings(
+            cls.programme, cls.inventory["findings"])
+
+    def test_payments_py_claimed_by_first_use(self):
+        hits = [f for f, att in self.by_finding.items()
+                if "use-payment-key-establishment" in att["uses"]]
+        self.assertTrue(hits)
+        files = {f.split("|")[1] for f in self.by_finding}
+        self.assertIn("app/payments.py", files)
+        self.assertIn("config/nginx.conf", files)
+        self.assertIn("config/ipsec.conf", files)
+        # files outside the match rules stay unassigned
+        self.assertNotIn("app/vault.go", files)
+        self.assertNotIn("good/quantum_service.py", files)
+
+    def test_multi_use_attribution_counts_in_both(self):
+        dual = [att for att in self.by_finding.values()
+                if len(att["uses"]) == 2]
+        self.assertTrue(dual)
+        for att in dual:
+            self.assertEqual(att["estates"], ["estate-payments"])
+            self.assertEqual(att["outcomes"],
+                             ["outcome-payment-confidentiality"])
+
+    def test_block_consistency(self):
+        pact = self.inventory["pact"]
+        total = len(self.inventory["findings"])
+        assigned = total - pact["unassigned"]["findings"]
+        self.assertEqual(len(self.by_finding), assigned)
+        est = pact["estates"][0]
+        self.assertEqual(est["findings"], assigned)
+        self.assertEqual(est["assets"],
+                         len(pact["assets"]))
+        self.assertEqual(sum(est["severityCounts"].values()),
+                         est["findings"])
+        self.assertEqual(pact["programme"]["datasetId"],
+                         "payment-platform-example")
+        self.assertEqual(pact["programme"]["provenance"], "fictional")
+
+    def test_dependency_lag_and_dates(self):
+        dep = self.inventory["pact"]["dependencies"][0]
+        self.assertEqual(dep["forecastLagDays"], 15)
+        self.assertIsNone(dep["supplierCommittedBy"])
+
+    def test_no_programme_means_null_block(self):
+        inv = _demo_inventory()
+        self.assertIsNone(inv["pact"])
+
+
+class TestValidateProgramme(unittest.TestCase):
+    def test_valid_example_passes(self):
+        self.assertEqual(validate_programme(
+            json.loads(EXAMPLE_PROGRAMME.read_text())), [])
+        self.assertEqual(validate_programme(json.loads(json.dumps(
+            VALID_PROGRAMME))), [])
+
+    def test_schema_and_required_fields(self):
+        issues = validate_programme({"datasetId": "x"})
+        self.assertTrue(any("$schema" in i for i in issues))
+        self.assertTrue(any("title" in i for i in issues))
+
+    def test_dangling_refs(self):
+        bad = json.loads(json.dumps(VALID_PROGRAMME))
+        bad["uses"][0]["estateRef"] = "nope"
+        bad["dependencies"][0]["useRefs"] = ["nope"]
+        issues = validate_programme(bad)
+        self.assertTrue(any("estateRef" in i and "nope" in i for i in issues))
+        self.assertTrue(any("useRefs" in i and "nope" in i for i in issues))
+
+    def test_bad_dates(self):
+        bad = json.loads(json.dumps(VALID_PROGRAMME))
+        bad["dependencies"][0]["requiredBy"] = "2027-02-30"
+        issues = validate_programme(bad)
+        self.assertTrue(any("real calendar date" in i for i in issues))
+
+    def test_bad_enum_and_unknown_keys(self):
+        bad = json.loads(json.dumps(VALID_PROGRAMME))
+        bad["provenance"] = "classified"
+        bad["extra"] = 1
+        issues = validate_programme(bad)
+        self.assertTrue(any("provenance" in i for i in issues))
+        self.assertTrue(any("unknown top-level keys" in i for i in issues))
+
+    def test_ids_share_one_namespace(self):
+        bad = json.loads(json.dumps(VALID_PROGRAMME))
+        bad["outcomes"][0]["id"] = "e1"  # collides with the estate id
+        issues = validate_programme(bad)
+        self.assertTrue(any("share one namespace" in i for i in issues))
+
+    def test_empty_match_rejected(self):
+        bad = json.loads(json.dumps(VALID_PROGRAMME))
+        bad["uses"][0]["match"] = {"ruleIds": []}
+        issues = validate_programme(bad)
+        self.assertTrue(any("at least one" in i for i in issues))
+
+
+class TestLoadProgramme(unittest.TestCase):
+    def test_missing_file_is_none(self):
+        self.assertIsNone(load_programme(None, str(DEMO)))
+
+    def test_explicit_missing_raises(self):
+        with self.assertRaises(ProgrammeError):
+            load_programme("/nonexistent/programme.json")
+
+    def test_example_loads(self):
+        self.assertEqual(
+            load_programme(str(EXAMPLE_PROGRAMME))["datasetId"],
+            "payment-platform-example")
+
+    def test_invalid_json_raises(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            fh.write("{not json")
+            path = fh.name
+        with self.assertRaises(ProgrammeError):
+            load_programme(path)
+        Path(path).unlink()
+
+
+class TestCliProgramme(unittest.TestCase):
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(argv)
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 0
+        return code, out.getvalue(), err.getvalue()
+
+    def test_scan_with_programme(self):
+        with tempfile_out() as tmp:
+            code, _, err = self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "json", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0)
+            inv = json.loads(Path(tmp).read_text())
+            self.assertIsNotNone(inv["pact"])
+            self.assertEqual(inv["pact"]["programme"]["datasetId"],
+                             "payment-platform-example")
+
+    def test_scan_without_programme_pact_null(self):
+        with tempfile_out() as tmp:
+            code, _, _ = self.run_cli([
+                "scan", str(DEMO), "--format", "json", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0)
+            inv = json.loads(Path(tmp).read_text())
+            self.assertIsNone(inv["pact"])
+
+    def test_scan_broken_programme_exit_1(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            json.dump({"$schema": "cypqcready.pact-programme/1",
+                       "datasetId": "x", "title": "x",
+                       "uses": [{"id": "u1", "title": "u",
+                                 "estateRef": "ghost"}]}, fh)
+            path = fh.name
+        try:
+            code, _, err = self.run_cli([
+                "scan", str(DEMO), "--programme", path])
+            self.assertEqual(code, 1)
+            self.assertIn("does not resolve", err)
+        finally:
+            Path(path).unlink()
+
+    def test_auto_discovery_from_target_dir(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shutil.copytree(DEMO, tmp / "corpus")
+            shutil.copy(EXAMPLE_PROGRAMME, tmp / "corpus" /
+                        "pact-programme.json")
+            code, _, err = self.run_cli([
+                "scan", str(tmp / "corpus"), "--format", "json",
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0, err)
+            # stdout carries the document (no --out)
+            # (second run with --out for a parseable check)
+            out_file = tmp / "inv.json"
+            code, _, err = self.run_cli([
+                "scan", str(tmp / "corpus"), "--format", "json",
+                "--out", str(out_file), "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0, err)
+            inv = json.loads(out_file.read_text())
+            self.assertEqual(inv["pact"]["programme"]["datasetId"],
+                             "payment-platform-example")
+
+    def test_report_programme_context(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "report", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            report = Path(tmp).read_text()
+        self.assertIn("## PACT programme context", report)
+        self.assertIn("Payment-connection estate (estate-payments)", report)
+        self.assertIn("| +15d |", report)
+        self.assertIn("49 of 89 finding(s) assigned", report)
+        # determinism across runs
+        with tempfile_out() as tmp2:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "report", "--out", str(tmp2),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(report, Path(tmp2).read_text())
+
+    def test_cbom_pact_properties(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "cbom", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            cbom = json.loads(Path(tmp).read_text())
+        with_pact = [c for c in cbom["components"]
+                     if any(p["name"].startswith("cypqcready:pact:")
+                            for p in c["properties"])]
+        self.assertTrue(with_pact)
+        target = cbom["metadata"]["component"]
+        self.assertIn("cypqcready:pact:dataset",
+                      [p["name"] for p in target["properties"]])
+        # structural validation still passes with the new properties
+        from cypqcready.validate import validate_cdx
+        self.assertEqual(validate_cdx(cbom), [])
+
+    def test_validate_pact_profile(self):
+        code, out, _ = self.run_cli([
+            "validate", str(EXAMPLE_PROGRAMME), "--profile", "pact"])
+        self.assertEqual(code, 0)
+        self.assertIn("structurally valid pact-programme", out)
+
+    def test_validate_pact_profile_flags_dangling_ref(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            json.dump({"$schema": "cypqcready.pact-programme/1",
+                       "datasetId": "x", "title": "x",
+                       "uses": [{"id": "u1", "title": "u",
+                                 "estateRef": "ghost"}]}, fh)
+            path = fh.name
+        try:
+            code, out, _ = self.run_cli(["validate", path,
+                                         "--profile", "pact"])
+            self.assertEqual(code, 1)
+            self.assertIn("does not resolve", out)
+        finally:
+            Path(path).unlink()
+
+    def test_validate_pact_profile_rejects_cbom(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--format", "cbom", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            code, _, err = self.run_cli(["validate", str(tmp),
+                                         "--profile", "pact"])
+        self.assertEqual(code, 1)
+        self.assertIn("applies to PACT programme documents", err)
+
+
+class tempfile_out:
+    """Context manager yielding a temp file path (cleaned up on exit)."""
+
+    def __init__(self, suffix=".json"):
+        import tempfile
+        fh = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+        self.path = fh.name
+        fh.close()
+
+    def __enter__(self):
+        return self.path
+
+    def __exit__(self, *exc):
+        Path(self.path).unlink(missing_ok=True)
+        return False
 
 
 class TestSelftestIntegrity(unittest.TestCase):

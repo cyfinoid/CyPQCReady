@@ -26,6 +26,8 @@ from . import emit_cdx, emit_csaf, emit_qbom, emit_report, emit_sarif, \
     emit_spdx, emit_vex
 from . import semgrep_import, validate as _validate
 from . import config as _config
+from . import pact as _pact
+from .pact import PROGRAMME_SCHEMA
 from .engine import Engine, SEVERITY_ORDER
 from .util import truncate
 
@@ -74,6 +76,17 @@ def _load_org_config(args, target: str | None = None) -> tuple[dict, dict]:
         print(f"error: {e}", file=sys.stderr)
         raise SystemExit(1)
     return cfg.get("org", {}), cfg.get("bom", {})
+
+
+def _load_programme(args, target: str | None = None) -> dict | None:
+    """pact-programme.json (docs/pact-plan.md Phase B): explicit
+    --programme path, else auto-discovered in the target directory, then
+    the CWD. Missing file is fine; malformed file exits 1."""
+    try:
+        return _pact.load_programme(getattr(args, "programme", None), target)
+    except _pact.ProgrammeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(1)
 
 
 def _format_doc(inventory: dict, fmt: str, cdx_version: str,
@@ -203,9 +216,11 @@ def cmd_scan(args) -> int:
         print(f"error: path does not exist: {target}", file=sys.stderr)
         return 1
     org, bom = _load_org_config(args, str(target))
+    programme = _load_programme(args, str(target))
     findings, stats = engine.scan_root(str(target), excludes=args.exclude)
     inventory = engine.build_inventory(findings, stats, _now_iso(args.now),
-                                       org=org, bom=bom)
+                                       org=org, bom=bom,
+                                       programme=programme)
 
     formats = args.format or ["table"]
     outputs = _emit_outputs(args, inventory)
@@ -254,9 +269,11 @@ def cmd_import_semgrep(args) -> int:
              "filesSkipped": 0, "binaryFiles": 0, "bytes": 0,
              "skippedExts": {}, "excludes": []}
     org, bom = _load_org_config(args)
+    programme = _load_programme(args)
     inventory = semgrep_import.import_inventory(data, engine, stats,
                                                 _now_iso(args.now),
-                                                org=org, bom=bom)
+                                                org=org, bom=bom,
+                                                programme=programme)
     outputs = _emit_outputs(args, inventory)
     if args.out:
         out = pathlib.Path(args.out)
@@ -293,6 +310,14 @@ def cmd_validate(args) -> int:
         kind, issues = _validate.validate_file(args.file)
         if args.profile == "cert-in":
             issues = issues + _validate.certin_profile(
+                pathlib.Path(args.file).read_text(encoding="utf-8"))
+        elif args.profile == "pact":
+            if kind != "pact-programme":
+                print("error: --profile pact applies to PACT programme "
+                      f"documents ({PROGRAMME_SCHEMA}); got {kind}",
+                      file=sys.stderr)
+                return 1
+            issues = issues + _validate.pact_profile(
                 pathlib.Path(args.file).read_text(encoding="utf-8"))
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
@@ -682,6 +707,10 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--qbom-meta", default=None, dest="qbom_meta",
                         help="path to qbom.json quantum-system metadata "
                              "(CERT-In Table 8; enables --format qbom)")
+    common.add_argument("--programme", default=None, dest="programme",
+                        help="path to pact-programme.json (PACT estates/"
+                             "outcomes/uses/dependencies; default: "
+                             "auto-discovered next to the target, then CWD)")
     common.add_argument("--no-color", action="store_true",
                         help="disable ANSI colors in table output")
     common.add_argument("--quiet", action="store_true",
@@ -699,10 +728,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_val = sub.add_parser("validate", help="validate a CBOM/SPDX/inventory file")
     p_val.add_argument("file")
-    p_val.add_argument("--profile", choices=["cert-in"], default=None,
+    p_val.add_argument("--profile", choices=["cert-in", "pact"], default=None,
                        help="also check CERT-In v2.0 minimum-element "
-                            "conformance (Table 5 data fields, Table 9 "
-                            "crypto-asset elements)")
+                            "conformance (CBOM) or PACT programme "
+                            "consistency (pact-programme.json)")
 
     p_sign = sub.add_parser(
         "sign", help="attach a SHA-256 digest manifest (CERT-In "

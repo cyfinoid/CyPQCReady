@@ -1,0 +1,75 @@
+{
+  "$schema": "cypqcready.pact-programme/1",
+  "datasetId": "payment-platform-example",
+  "title": "Example payment-platform PACT programme",
+  "provenance": "fictional",
+  "classification": "internal",
+  "estates": [
+    {
+      "id": "estate-payments",
+      "title": "Payment-connection estate",
+      "owner": "Payments platform team",
+      "scope": "Bank-side cryptographic use supporting one payment connection, currently under initial investigation.",
+      "exclusions": [
+        "Batch legacy interface (out of scope until Q3)"
+      ]
+    }
+  ],
+  "outcomes": [
+    {
+      "id": "outcome-payment-confidentiality",
+      "title": "Confidentiality of payment messages",
+      "owner": "Payments platform team",
+      "protection": "Payment messages in transit between the bank gateway and the provider test gateway.",
+      "consequences": "Unauthorised disclosure of customer and transaction information.",
+      "protectionPeriod": "7 years after capture (to be confirmed with records management)"
+    }
+  ],
+  "uses": [
+    {
+      "id": "use-payment-key-establishment",
+      "title": "Payment-connection key establishment",
+      "estateRef": "estate-payments",
+      "outcomeRefs": ["outcome-payment-confidentiality"],
+      "purpose": "TLS key establishment and IPsec protection for the payment connection.",
+      "match": {
+        "paths": ["app/payments.py", "config/nginx.conf", "config/ipsec.conf"],
+        "ruleIds": ["CQR-RSA-USE", "CQR-ECC-USE", "CQR-TLS-LEGACY", "CQR-IPSEC"]
+      }
+    },
+    {
+      "id": "use-payment-protocol-config",
+      "title": "Payment-connection protocol configuration",
+      "estateRef": "estate-payments",
+      "outcomeRefs": ["outcome-payment-confidentiality"],
+      "purpose": "Protocol and cipher-suite selection for the payment connection.",
+      "match": {
+        "paths": ["config/*"]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "dependency-provider-release",
+      "title": "Provider test release for joint testing",
+      "useRefs": ["use-payment-key-establishment"],
+      "controller": "Acme Payments GmbH (payment provider)",
+      "internalOwner": "Payments platform team",
+      "requiredCapability": "An identified provider test release with post-quantum key establishment enabled, test access arrangements, and interface evidence sufficient to schedule a joint test.",
+      "requiredBy": "2027-03-31",
+      "supplierForecastBy": "2027-04-15",
+      "supplierCommittedBy": null,
+      "constraints": [
+        "No agreed delivery commitment has been supplied.",
+        "The candidate interface and release identifier remain unconfirmed."
+      ],
+      "updates": [
+        {
+          "at": "2026-12-22T10:00:00Z",
+          "state": "unknown",
+          "rationale": "The provider's conditional forecast lands 15 days after the date the bank needs the contribution; no commitment given."
+        }
+      ]
+    }
+  ]
+}

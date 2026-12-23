@@ -114,14 +114,15 @@ def sanitize_role(value: object) -> str:
 
 def import_inventory(data: dict, engine: "Engine", stats_base: dict,
                      now_iso: str, org: dict | None = None,
-                     bom: dict | None = None) -> dict:
+                     bom: dict | None = None,
+                     programme: dict | None = None) -> dict:
     findings = parse_semgrep_json(data, engine)
     paths = sorted({f["file"] for f in findings})
     stats = dict(stats_base)
     stats["target"] = "semgrep-import"
     stats["filesScanned"] = len(paths)
     return engine.build_inventory(findings, stats, now_iso,
-                                  org=org, bom=bom)
+                                  org=org, bom=bom, programme=programme)
 
 
 def load(path: str) -> dict:

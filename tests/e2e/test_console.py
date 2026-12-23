@@ -406,6 +406,67 @@ class TestDeepParity:
         assert py["cdx17"]["metadata"]["component"]["purl"] == \
             "pkg:supplier/AcmeCorp/parity-corpus@3.2.1"
 
+    def test_programme_parity(self, page, cli_inventory, tmp_path):
+        """PACT programme context (plan Phase B) must flow through both
+        engines byte-identically: inventory pact block, CBOM properties,
+        and the report's programme section."""
+        programme_text = (REPO / "examples" / "pact-programme.example.json") \
+            .read_text(encoding="utf-8")
+        page.goto(_uri("index.html"))
+        js_state = page.evaluate("""([programmeText]) => {
+          const programme = JSON.parse(programmeText);
+          const engine = window.CQR.boot().engine;
+          const scan = engine.scanFiles(window.CQR_DEMO.files);
+          scan.stats.target = "parity-corpus";
+          const inv = engine.buildInventory(scan.findings, scan.stats,
+            "2026-12-21T00:00:00Z", {}, {}, programme);
+          return { inventory: inv,
+                   cdx17: window.CQR.emitCdx(inv, "1.7"),
+                   report: window.CQR.emitReport(inv) };
+        }""", [programme_text])
+
+        sys.path.insert(0, str(REPO / "cli"))
+        from cypqcready import emit_cdx, emit_report
+        from cypqcready.engine import Engine
+        from cypqcready import load_registry, load_rules, load_vulndb
+        from cypqcready.pact import load_programme
+
+        engine = Engine(load_registry(), load_rules(), load_vulndb())
+        demo = json.loads((REPO / "console" / "js" / "demo-data.js")
+                          .read_text(encoding="utf-8")
+                          .split("window.CQR_DEMO = ", 1)[1]
+                          .rstrip(";\n"))["files"]
+        corpus = tmp_path / "corpus"
+        for f in demo:
+            target = corpus / f["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f["text"], encoding="utf-8")
+        findings, stats = engine.scan_root(str(corpus))
+        stats["target"] = "parity-corpus"
+        programme = load_programme(str(REPO / "examples" /
+                                       "pact-programme.example.json"))
+        inv = engine.build_inventory(findings, stats, FIXED_NOW,
+                                     programme=programme)
+        py = {
+            "inventory": inv,
+            "cdx17": emit_cdx.emit(inv, "1.7"),
+            "report": emit_report.emit(inv),
+        }
+        assert py["inventory"] == js_state["inventory"], "inventory differs"
+        assert py["cdx17"] == js_state["cdx17"], "CycloneDX 1.7 differs (programme)"
+        assert py["report"] == js_state["report"], "report differs (programme)"
+
+        # The programme data must actually surface in both outputs.
+        pact = py["inventory"]["pact"]
+        assert pact["programme"]["datasetId"] == "payment-platform-example"
+        assert pact["dependencies"][0]["forecastLagDays"] == 15
+        assert any(p["name"] == "cypqcready:pact:estate"
+                   for p in py["cdx17"]["components"][0]["properties"])
+        assert any(p["name"] == "cypqcready:pact:dataset"
+                   for p in py["cdx17"]["metadata"]["component"]["properties"])
+        assert "## PACT programme context" in py["report"]
+        assert "| +15d |" in py["report"]
+
 
 class TestGithubLoader:
     """The loader points at GitHub repos; api.github.com and

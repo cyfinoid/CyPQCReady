@@ -25,6 +25,24 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   (decisions/approvals/packages), HK QPI scoring, and any
   redistribution of manual text or schema (manual is All Rights
   Reserved). Plan, phases and verification: `docs/pact-plan.md`.
+- **PACT programme context + attribution (plan Phase B).** New
+  `--programme` flag (auto-discovered `pact-programme.json`) declares
+  estates, outcomes, uses (with path/rule match rules) and external
+  dependencies; every finding and crypto asset is attributed to what it
+  protects — unmatched findings stay explicitly `unassigned`, never
+  guessed. The inventory gains a `pact` block (per-estate
+  findings/assets/severity counts, per-use counts, dependency
+  `forecastLagDays` = forecast − required-by, per-asset attribution), the
+  report gains a "PACT programme context" section (estate table +
+  three-date dependency table, `+15d`-style lag), CBOM components gain
+  `cypqcready:pact:estate/use/outcomes` properties and the target gains
+  `cypqcready:pact:dataset`. New `cypqcready validate --profile pact`
+  CI gate (unique dataset-wide IDs, referential integrity, real calendar
+  dates, enums, glob sanity). Console engine mirrors everything
+  byte-identically (new e2e programme parity test); drops of
+  `pact-programme.json` alongside sources apply it in the browser too.
+  Example + guide: `examples/pact-programme.example.json`,
+  `docs/pact-companion.md`.
 - **PACT activity map + report section (plan Phase A).** New
   `data/pact-map.json` maps all 23 PACT workstream activities to the tool
   features that contribute evidence for each (17 of 23; governance,

@@ -136,6 +136,75 @@ def _pact_section(inventory: dict) -> list[str]:
     return lines
 
 
+def _pact_programme_section(inventory: dict) -> list[str]:
+    """PACT programme context (plan Phase B): estates, attribution and the
+    three-date dependency view. Emitted only when a programme is loaded."""
+    pact = inventory.get("pact")
+    if not pact or not pact.get("programme"):
+        return []
+    prog = pact["programme"]
+    lines: list[str] = []
+    lines.append("## PACT programme context")
+    lines.append("")
+    lines.append(
+        f"- Programme: {prog['title']} (`{prog['datasetId']}`) — "
+        f"provenance: {prog['provenance']}, "
+        f"classification: {prog['classification'] or '—'}")
+    findings_total = len(inventory.get("findings") or [])
+    assigned = findings_total - pact["unassigned"]["findings"]
+    assets_total = len(inventory.get("assets") or [])
+    lines.append(
+        f"- {len(pact['estates'])} estate(s) · {len(pact['outcomes'])} "
+        f"outcome(s) · {len(pact['uses'])} use(s) · "
+        f"{len(pact['dependencies'])} dependency(ies) — attribution: "
+        f"{assigned} of {findings_total} finding(s) assigned to estates "
+        f"({pact['unassigned']['assets']} of {assets_total} asset(s) "
+        f"unassigned)")
+    lines.append("")
+    if pact["estates"]:
+        lines.append("### Estates")
+        lines.append("")
+        lines.append("| Estate | Owner | Findings | Assets | crit | high "
+                     "| med | low | info |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+        for est in pact["estates"]:
+            sc = est["severityCounts"]
+            lines.append(
+                f"| {est['title']} ({est['id']}) "
+                f"| {est['owner'] or '—'} "
+                f"| {est['findings']} | {est['assets']} "
+                f"| {sc['critical']} | {sc['high']} | {sc['medium']} "
+                f"| {sc['low']} | {sc['info']} |")
+        lines.append("")
+    if pact["dependencies"]:
+        lines.append("### Dependencies")
+        lines.append("")
+        lines.append("Three dates stay separate (PACT discipline): what the "
+                     "bank needs, the supplier's forecast, and an agreed "
+                     "commitment.")
+        lines.append("")
+        lines.append("| Dependency | Controller | Internal owner | Required "
+                     "by | Forecast | Committed | Lag |")
+        lines.append("|---|---|---|---|---|---|---:|")
+        for dep in pact["dependencies"]:
+            lag = dep["forecastLagDays"]
+            lag_disp = f"{lag:+d}d" if lag is not None else "—"
+            lines.append(
+                f"| {dep['title']} ({dep['id']}) "
+                f"| {dep['controller'] or '—'} "
+                f"| {dep['internalOwner'] or '—'} "
+                f"| {dep['requiredBy'] or '—'} "
+                f"| {dep['supplierForecastBy'] or '—'} "
+                f"| {dep['supplierCommittedBy'] or '—'} "
+                f"| {lag_disp} |")
+        lines.append("")
+    lines.append("Programme file format and examples: "
+                 "docs/pact-companion.md · example: "
+                 "examples/pact-programme.example.json.")
+    lines.append("")
+    return lines
+
+
 def emit(inventory: dict) -> str:
     r = inventory["readiness"]
     lines: list[str] = []
@@ -226,6 +295,8 @@ def emit(inventory: dict) -> str:
     lines += _certin_section(inventory)
 
     lines += _pact_section(inventory)
+
+    lines += _pact_programme_section(inventory)
 
     lines.append("## Methodology & limitations")
     lines.append("")

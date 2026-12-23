@@ -185,6 +185,74 @@ diff; e2e waits now data-driven, not element-presence).
 
 ---
 
+## 2026-12-23 — PACT programme context + attribution (plan Phase B)
+
+**Summary:** Implemented Phase B of `docs/pact-plan.md`: the programme
+file (estates / outcomes / uses / dependencies) with a strict loader,
+hand-rolled validation, and an attribution engine that ties every finding
+and crypto asset to the business context the organisation declares.
+
+**How:**
+- `cli/cypqcready/pact.py` (new): `pact-programme.json` schema
+  (`cypqcready.pact-programme/1`), `validate_programme` (structural +
+  semantic: dataset-wide unique IDs per the PACT convention, referential
+  integrity `use→estate`/`use→outcome`/`dependency→use`, real-calendar
+  date checks, enums, glob sanity, unknown-key rejection), glob engine
+  (`**` spans segments, `*`/`?` within one, case-sensitive, mirrored
+  byte-for-byte in `core.js`), `attribute_findings` /
+  `asset_attributions` (multi-use attribution counts in each use; estate
+  counts deduplicate; unmatched = `unassigned`), `build_pact_block`
+  (inventory block incl. per-asset attribution so emitters never re-run
+  match rules — first attempt recomputed from the summary block and
+  silently produced zero attributions; caught by smoke test, fixed by
+  carrying `assets` in the block), `load_programme` (auto-discovery
+  mirrors `config.load_config`; explicit-missing or malformed →
+  `ProgrammeError` → exit 1).
+- `engine.py`: `build_inventory(..., programme=None)` →
+  `inventory["pact"]` block (null without a programme); `semgrep_import`
+  passes it through.
+- `emit_cdx.py`: `cypqcready:pact:estate/use/outcomes` component
+  properties for attributed assets, `cypqcready:pact:dataset` on the
+  target component. `emit_report.py`: "PACT programme context" section
+  (programme header, estate table with severity columns, dependency
+  table with the PACT three-date discipline and `+15d`-style lag).
+- `console/js/core.js`: `CQR.pactGlobToRegex/PathMatches/UseMatches/
+  AttributeFindings/AssetAttributions/ValidDate/BuildBlock` mirrors +
+  `buildInventory(..., programme)` + emitCdx/report mirrors +
+  `detectFormat` recognises `pact-programme`. `app.js`: programme JSON
+  dropped together with sources applies to that scan batch; imports and
+  lone-programme drops get explanatory toasts.
+- `cli.py`: `--programme` on scan/import-semgrep, `_load_programme`
+  (exit 1 on ProgrammeError), `validate --profile pact` for programme
+  documents. `validate.py`: programme detection + `pact_profile`
+  delegating to `pact.validate_programme`.
+- `examples/pact-programme.example.json` binds to `examples/demo-app`
+  (real rule IDs, corpus paths) → 49/89 findings assigned, 6/28 assets
+  unassigned, provider dependency `forecastLagDays` = 15 (the PACT
+  walkthrough scenario in our own words).
+- `docs/pact-companion.md` (new guide), README quick-start lines.
+- Tests: `cli/tests/test_pact.py` grown from 13 → 40 (globs, match
+  semantics, attribution, validator, loader, CLI scan/report/CBOM/
+  validate/auto-discovery paths incl. exit-code + message assertions);
+  e2e `test_programme_parity` asserts JS↔Python byte equality of
+  inventory + CBOM 1.7 + report with a programme loaded, plus surfaced
+  data checks.
+
+**Commands run:** smoke: `python3 -m cypqcready scan ../examples/demo-app
+--programme ../examples/pact-programme.example.json --format json`;
+`PYTHONPATH=cli python3 -m pytest cli/tests -q` → 265 passed, 7 skipped;
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q` → 21 passed.
+
+**Verification:** JS/Python parity proven for the programme path before
+committing tests; aidc-scan run on the diff; self-review checklist done
+(intent statements in CHANGELOG/guide cross-checked against the diff;
+fallback-defeating paths checked — no-programme runs keep `pact: null`
+and all pre-existing outputs unchanged, proven by unchanged parity
+tests).
+
+---
+
+
 ## 2026-12-22 — ci: every push was red — `build` namespace-shadowing in TestDistribution
 
 **Summary:** While investigating the user-reported ci failure (run

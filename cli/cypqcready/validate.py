@@ -12,6 +12,8 @@ import json
 import re
 from pathlib import Path
 
+from . import pact as _pact
+
 UUID_PATTERN = re.compile(
     r"^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -128,6 +130,9 @@ def validate_file(path: str) -> tuple[str, list[str]]:
         return "unknown", [f"invalid JSON: {e}"]
     if isinstance(doc, dict) and doc.get("bomFormat") in ("CycloneDX", "CBOM"):
         return "cyclonedx", validate_cdx(doc)
+    if isinstance(doc, dict) and \
+            str(doc.get("$schema", "")).startswith("cypqcready.pact-programme"):
+        return "pact-programme", _pact.structural_issues(doc)
     if isinstance(doc, dict) and "@graph" in doc:
         return "spdx", validate_spdx(doc)
     if isinstance(doc, dict) and doc.get("schema", "").startswith("cypqcready.inventory"):
@@ -136,8 +141,26 @@ def validate_file(path: str) -> tuple[str, list[str]]:
             if key not in doc:
                 issues.append(f"inventory document missing {key!r}")
         return "inventory", issues
-    return "unknown", ["document is neither CycloneDX CBOM, SPDX 3.x, nor a "
-                       "cypqcready inventory document"]
+    return "unknown", ["document is neither CycloneDX CBOM, SPDX 3.x, "
+                       "a PACT programme document, nor a cypqcready "
+                       "inventory document"]
+
+
+# ------------------------------------------------------- PACT profile
+# docs/pact-plan.md Phase B: full programme consistency checks
+# (referential integrity, dates, enums). Delegates to pact.validate_programme.
+
+def pact_profile(text: str) -> list[str]:
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError as e:
+        return [f"invalid JSON: {e}"]
+    if not isinstance(doc, dict) or \
+            not str(doc.get("$schema", "")).startswith(
+                "cypqcready.pact-programme"):
+        return ["pact profile applies to PACT programme documents "
+                f"({_pact.PROGRAMME_SCHEMA})"]
+    return _pact.validate_programme(doc)
 
 
 # ------------------------------------------------------- CERT-In profile

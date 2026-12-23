@@ -63,15 +63,17 @@
       " findings, grade " + inventory.readiness.grade);
   }
 
-  function loadFromFiles(fileEntries, label, binaries) {
+  function loadFromFiles(fileEntries, label, binaries, programme) {
     // fileEntries: [{path, text}] — run the builtin scan in the browser.
     var result = engine.scanFiles(fileEntries);
     result.stats.target = label || "(browser selection)";
     result.stats.binaryFiles = binaries || 0;
     if (binaries) result.stats.filesSkipped += binaries;
     var inventory = engine.buildInventory(
-      result.findings, result.stats, CQR.nowIso());
-    acceptInventory(inventory, "browser scan: " + result.stats.target);
+      result.findings, result.stats, CQR.nowIso(), {}, {}, programme);
+    acceptInventory(inventory,
+      (programme ? "programme scan: " : "browser scan: ") +
+      result.stats.target);
   }
 
   function isProbablyBinary(text) {
@@ -112,12 +114,17 @@
   function ingestEntries(entries, labelOverride) {
     var scanSet = [];
     var imports = [];
+    var programmeDoc = null;
     var binaries = 0;
     entries.forEach(function (entry) {
       if (/\.json$/i.test(entry.path)) {
         var doc = null;
         try { doc = JSON.parse(entry.text); } catch (e) { doc = null; }
         var fmt = doc ? CQR.detectFormat(doc) : "unknown";
+        if (fmt === "pact-programme") {
+          programmeDoc = doc;
+          return;
+        }
         if (fmt === "inventory" || fmt === "semgrep" || fmt === "sarif" ||
             fmt === "cbom") {
           imports.push({ doc: doc, fmt: fmt, name: entry.path });
@@ -143,10 +150,20 @@
             " dropped source file(s) ignored (import one corpus at a time)" : ""),
           "warn");
       }
+      if (programmeDoc) {
+        toast("PACT programme file ignored for imports — it applies to "
+          + "scans (CLI: --programme)", "warn");
+      }
       return;
     }
     if (scanSet.length) {
-      loadFromFiles(scanSet, labelOverride || entryTarget(scanSet), binaries);
+      loadFromFiles(scanSet, labelOverride || entryTarget(scanSet),
+        binaries, programmeDoc);
+      return;
+    }
+    if (programmeDoc) {
+      toast("PACT programme loaded — drop the source files to scan in the "
+        + "same batch, or use the CLI (--programme)", "warn");
       return;
     }
     toast("No scannable files found (unknown types are skipped)", "warn");
