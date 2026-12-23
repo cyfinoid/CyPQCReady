@@ -833,8 +833,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rev = sub.add_parser(
         "review", help="quarterly review gate (CERT-In 8.4.2.8): diff two "
-                       "CBOMs, report drift + days to IR 8547 deadlines; "
-                       "exit 2 on regressions")
+                       "CBOMs, report drift, days to IR 8547 deadlines, "
+                       "the PACT exception register and evidence "
+                       "supersession; exit 2 on regressions")
     p_rev.add_argument("--previous", required=True,
                        help="previous CBOM (e.g. last quarter's)")
     p_rev.add_argument("--current", required=True, help="current CBOM")

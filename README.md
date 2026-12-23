@@ -152,6 +152,13 @@ material), classical security bits, NIST PQC security category, OID, the IR
   (`--supplier/--author/--namespace/--bom-level/--bom-class`). Guide:
   [docs/cert-in-compliance.md](docs/cert-in-compliance.md); clause map
   and scope: [docs/cert-in-compliance-plan.md](docs/cert-in-compliance-plan.md).
+- **PACT (HKMA/HKUST, November 2026)** — activity identifiers and pillar
+  structure in `data/pact-map.json` and the report (referenced, not
+  redistributed — see NOTICE.md); `--programme` context file, dated
+  roadmap, exception register, evidence records and the `--format
+  pact-core` export follow the framework's machine-readable data model.
+  Guide: [docs/pact-companion.md](docs/pact-companion.md); adoption plan
+  and scope decisions: [docs/pact-plan.md](docs/pact-plan.md).
 - **NIST IR 8547 (final, October 2026)** — transition statuses and security
   categories (Tables 1–8); **NIST CSOR** — algorithm OIDs (ML-KEM
   `2.16.840.1.101.3.4.4.x`, ML-DSA `…4.3.17–19`, SLH-DSA `…4.3.20–31`, AES/SHA

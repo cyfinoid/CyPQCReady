@@ -110,6 +110,8 @@ ships with tests covering happy path, edge cases and error handling.
 
 ### Phase A — PACT feature map + docs (≈ 0.5 day)
 
+**Status: DONE (commit `96a241d`).**
+
 - `data/pact-map.json`: machine-readable map of the 23 PACT activities to
   the tool features that contribute evidence for each (mirrors the
   `certin-map.json` pattern; synced to `cli/cypqcready/data/` and console
@@ -123,6 +125,8 @@ ships with tests covering happy path, edge cases and error handling.
   no redistribution.
 
 ### Phase B — Programme context + attribution (≈ 2–3 days) — the core pick
+
+**Status: DONE (commit `1bd18ac`).**
 
 - New optional input file (e.g. `pact-programme.json`, `--programme <path>`
   or auto-discovered next to the target; JSON keeps stdlib-only):
@@ -147,6 +151,11 @@ ships with tests covering happy path, edge cases and error handling.
 
 ### Phase C — Dated roadmap (timing model) (≈ 1–2 days)
 
+**Status: DONE (commit `caf5487`).** Scope note: timing inputs are
+programme-file only (the plan's "or CLI" alternative was dropped —
+planning assumptions belong in the reviewed programme file, and the
+console inherits them via programme drops).
+
 - Roadmap data gains a structured `deadlineDate` (ISO, nullable — Phase 0
   and 1 stay non-dated) alongside the human-readable string.
 - New inputs (programme file or CLI): `migration_days` and
@@ -163,6 +172,8 @@ ships with tests covering happy path, edge cases and error handling.
 
 ### Phase D — Exception register in the gate (≈ 1–2 days)
 
+**Status: DONE (commit `17a7c5d`).**
+
 - Exception records (in the programme file or a dedicated list): scope
   (rule id / algorithm / fingerprint), owner, safeguards, `expires_at`,
   optional decision reference (free-text pointer into the bank's own
@@ -174,6 +185,10 @@ ships with tests covering happy path, edge cases and error handling.
 
 ### Phase E — Evidence record + supersession (≈ 1 day)
 
+**Status: DONE.** Note: the JS/tests/review side landed inside the
+Phase F commit; the Python engine/report/CBOM side is the follow-up
+"Phase E" commit — see `logs/2026-12-23-pact-phases-a-f.md`.
+
 - Inventory gains a formal evidence block: method (static regex /
   semgrep), coverage (files scanned/skipped, skipped extensions, binary
   count), limitations (existing honest-limits text), collected_at,
@@ -182,6 +197,13 @@ ships with tests covering happy path, edge cases and error handling.
   (`supersedes_ref` concept) and dates the drift it reports.
 
 ### Phase F (optional capstone) — `--format pact-core` (≈ 2–3 days)
+
+**Status: DONE (commit `9f6ff8e`).** Deliberate omissions vs the
+published model (verified against its conditional requirements):
+no `issues` family, no dependency update logs, no `digest` — the model
+demands accept-decision/criterion/readiness-record/sha256 constructs
+this tool does not produce; both are described in the dataset
+description and stay authoritative in CyPQCReady's own outputs.
 
 - Emit a PACT Core v1.0-shaped dataset: components + occurrences from
   assets/findings (attribution per rule confidence: proposed/confirmed;
