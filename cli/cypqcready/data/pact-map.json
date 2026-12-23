@@ -1,0 +1,219 @@
+{
+  "meta": {
+    "name": "PACT activity contribution map",
+    "version": "1.0",
+    "generated": "2026-12-23",
+    "source": "PACT Reference Manual — PQC Accountability and Controlled Transition (HKUST + HKMA, November 2026), read via its published machine-readable companion. Activity identifiers and section numbers follow the framework's catalogue; descriptions are this project's own words.",
+    "rights": "The PACT Reference Manual is (c) November 2026 HKUST and HKMA, All Rights Reserved. This map is an original work that references the framework and redistributes none of its text.",
+    "propertyPrefix": "cypqcready:pact:",
+    "disclaimer": "Not a conformance claim: the PACT manual states that using the framework establishes neither regulatory compliance nor cryptographic security. A contribution records evidence this scanner produces for an activity; governance, approvals and delivery remain with the organisation's own records."
+  },
+  "pillars": {
+    "govern": "Govern the transition",
+    "assess-plan": "Assess and plan",
+    "implement-retire": "Implement and retire",
+    "maintain-adapt": "Maintain and adapt"
+  },
+  "features": {
+    "inventory": "inventory JSON (findings with locations, aggregated crypto assets)",
+    "cbom": "CycloneDX 1.7/1.6 CBOM export",
+    "spdx": "SPDX 3.0.1 export",
+    "sarif": "SARIF 2.1.0 export",
+    "semgrep": "semgrep rule pack and importer (higher-precision detection)",
+    "registry": "registry-backed classification: IR 8547 transition statuses, OIDs, security categories, replacement guidance",
+    "report": "markdown readiness report",
+    "roadmap": "phased migration roadmap (IR 8547 phases, dated required starts where inputs exist)",
+    "review": "quarterly review drift gate (cypqcready review)",
+    "gate": "CI policy gate (--fail-on, exit 2)",
+    "exceptions": "accepted-exception register with owner, safeguards and expiry",
+    "evidence": "dated evidence record per scan (method, coverage, limitations, digest)",
+    "programme": "programme context file (estates, outcomes, uses, dependencies)",
+    "validation": "cypqcready validate --profile pact"
+  },
+  "activities": [
+    {
+      "id": "pact.activity.leadership-coordination",
+      "pillar": "govern",
+      "section": "3.1",
+      "title": "Establish executive leadership and transition coordination",
+      "contributes": [],
+      "detail": "Appointments, remits and coordination arrangements live in the organisation's governance records; the scanner contributes no evidence."
+    },
+    {
+      "id": "pact.activity.mandate-scope-goals",
+      "pillar": "govern",
+      "section": "3.2",
+      "title": "Establish the mandate, scope and goals",
+      "contributes": ["programme", "validation"],
+      "detail": "The programme file records the scan scope and exclusions assigned to this tool and is checked for internal consistency by validate --profile pact; the mandate itself stays with the organisation."
+    },
+    {
+      "id": "pact.activity.accountable-ownership",
+      "pillar": "govern",
+      "section": "3.3",
+      "title": "Assign accountable ownership",
+      "contributes": ["programme", "report"],
+      "detail": "Estates and outcomes in the programme file carry owner names and the report groups findings by estate so each owner sees their own exposure; ownership itself is declared, never inferred."
+    },
+    {
+      "id": "pact.activity.decision-authority",
+      "pillar": "govern",
+      "section": "3.4",
+      "title": "Establish decision authority and independent control",
+      "contributes": ["gate", "review"],
+      "detail": "The CI gate and quarterly review enforce policy mechanically (--fail-on and drift thresholds, exit 2); who may authorise what remains the organisation's delegation."
+    },
+    {
+      "id": "pact.activity.common-requirements",
+      "pillar": "govern",
+      "section": "3.5",
+      "title": "Set common policy and architecture requirements",
+      "contributes": ["registry", "cbom", "spdx"],
+      "detail": "Common transition requirements are applied consistently across every finding and CBOM/SPDX component: IR 8547 statuses, security categories, OIDs and replacement guidance come from one versioned registry."
+    },
+    {
+      "id": "pact.activity.resources-capability",
+      "pillar": "govern",
+      "section": "3.6",
+      "title": "Secure resources and demonstrate capability",
+      "contributes": [],
+      "detail": "Budgets, staffing and capability exercises live outside the scanner."
+    },
+    {
+      "id": "pact.activity.current-position",
+      "pillar": "assess-plan",
+      "section": "4.1",
+      "title": "Establish the current cryptographic position",
+      "contributes": ["inventory", "cbom", "spdx", "sarif", "semgrep", "report", "evidence"],
+      "detail": "This scan is the discovery evidence: findings with locations, aggregated crypto assets, exportable CBOM/SPDX/SARIF, and a dated evidence record stating the method, coverage and limitations of static analysis."
+    },
+    {
+      "id": "pact.activity.dependency-readiness",
+      "pillar": "assess-plan",
+      "section": "4.2",
+      "title": "Establish dependency requirements and readiness",
+      "contributes": ["programme", "report"],
+      "detail": "External dependencies declared in the programme file (controlling party, internal owner, required-by date, supplier forecast, supplier commitment) are reported with the three dates kept separate; readiness assessments stay with the organisation."
+    },
+    {
+      "id": "pact.activity.exposure-timing",
+      "pillar": "assess-plan",
+      "section": "4.3",
+      "title": "Assess exposure, migration constraints and timing",
+      "contributes": ["roadmap", "registry"],
+      "detail": "IR 8547 deadlines minus declared migration and contingency estimates yield required-start dates with a derived urgency; unresolved timing stays explicit and quantum-threat dates remain documented planning assumptions, never predictions."
+    },
+    {
+      "id": "pact.activity.migration-target",
+      "pillar": "assess-plan",
+      "section": "4.4",
+      "title": "Select the migration approach and proposed target state",
+      "contributes": ["registry"],
+      "detail": "Registry replacement guidance proposes target mechanisms per affected primitive (for example ML-KEM-768 or hybrid X25519MLKEM768); adopting a target is the organisation's design decision."
+    },
+    {
+      "id": "pact.activity.design-feasibility",
+      "pillar": "assess-plan",
+      "section": "4.5",
+      "title": "Test design feasibility and suitability",
+      "contributes": [],
+      "detail": "Feasibility and interoperability testing happens in the organisation's laboratories and pilot environments."
+    },
+    {
+      "id": "pact.activity.design-approval",
+      "pillar": "assess-plan",
+      "section": "4.6",
+      "title": "Approve the design and interface profiles",
+      "contributes": [],
+      "detail": "Design approvals live in the organisation's change authority."
+    },
+    {
+      "id": "pact.activity.integrated-roadmap",
+      "pillar": "assess-plan",
+      "section": "4.7",
+      "title": "Agree the integrated transition roadmap",
+      "contributes": ["roadmap", "report"],
+      "detail": "The phased roadmap with dated required starts and per-estate exposure grouping feeds institutional planning; capacity calendars and alternative schedules remain in planning tools."
+    },
+    {
+      "id": "pact.activity.change-package",
+      "pillar": "implement-retire",
+      "section": "5.1",
+      "title": "Prepare the change package",
+      "contributes": [],
+      "detail": "Runbooks and change packages belong to delivery teams; the scanner contributes no evidence."
+    },
+    {
+      "id": "pact.activity.action-authorisation",
+      "pillar": "implement-retire",
+      "section": "5.2",
+      "title": "Establish readiness and authorise the proposed action",
+      "contributes": ["gate"],
+      "detail": "The gate supplies mechanical readiness evidence (findings at or above the configured threshold block the pipeline); authorisation remains with the assigned authority."
+    },
+    {
+      "id": "pact.activity.controlled-operation",
+      "pillar": "implement-retire",
+      "section": "5.3",
+      "title": "Deploy and establish controlled operation",
+      "contributes": ["review"],
+      "detail": "Post-change scans and the quarterly drift report show which mechanisms the changed state carries in code and configuration; runtime negotiation needs network monitoring (for example CryptoMon) as ground truth."
+    },
+    {
+      "id": "pact.activity.coexistence-exceptions",
+      "pillar": "implement-retire",
+      "section": "5.4",
+      "title": "Control coexistence, remaining work and exceptions",
+      "contributes": ["exceptions", "report", "review"],
+      "detail": "Accepted departures are recorded with owner, safeguards and expiry; expired or undated exceptions re-flag, and the quarterly review reports exceptions whose validity ended between scans."
+    },
+    {
+      "id": "pact.activity.predecessor-retirement",
+      "pillar": "implement-retire",
+      "section": "5.5",
+      "title": "Retire predecessor arrangements",
+      "contributes": ["inventory", "review"],
+      "detail": "Successive scans show whether predecessor mechanisms still appear anywhere in scope; observed absence in static analysis is one retirement input, not proof of withdrawal across dormant and recovery paths."
+    },
+    {
+      "id": "pact.activity.scoped-completion",
+      "pillar": "implement-retire",
+      "section": "5.6",
+      "title": "Verify completion and establish continuing ownership",
+      "contributes": ["report", "review"],
+      "detail": "Per-estate reports and the drift gate document what the scan can establish for a defined scope; completion decisions remain with the accountable owners."
+    },
+    {
+      "id": "pact.activity.current-knowledge-controls",
+      "pillar": "maintain-adapt",
+      "section": "6.1",
+      "title": "Maintain current knowledge and effective controls",
+      "contributes": ["review", "evidence"],
+      "detail": "Every scan carries a dated evidence record (method, coverage, limitations, digest) and the review marks prior evidence superseded when a newer scan exists."
+    },
+    {
+      "id": "pact.activity.measure-report",
+      "pillar": "maintain-adapt",
+      "section": "6.2",
+      "title": "Measure protection, exposure, progress and capability",
+      "contributes": ["report", "inventory", "roadmap"],
+      "detail": "The readiness report separates demonstrated protection (PQC present), remaining exposure (findings by severity) and delivery progress (roadmap actions) instead of blending them into one number."
+    },
+    {
+      "id": "pact.activity.review-adapt",
+      "pillar": "maintain-adapt",
+      "section": "6.3",
+      "title": "Review findings and adapt decisions and arrangements",
+      "contributes": ["review", "exceptions"],
+      "detail": "The quarterly review surfaces new vulnerable assets, status regressions and expired exceptions for reassessment; the resulting decisions remain with the organisation."
+    },
+    {
+      "id": "pact.activity.demonstrate-agility",
+      "pillar": "maintain-adapt",
+      "section": "6.4",
+      "title": "Demonstrate continuing cryptographic agility",
+      "contributes": [],
+      "detail": "Agility exercises happen in the organisation's environments; the scanner contributes no evidence."
+    }
+  ]
+}

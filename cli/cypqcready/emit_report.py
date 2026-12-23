@@ -84,6 +84,58 @@ def _certin_section(inventory: dict) -> list[str]:
     return lines
 
 
+def _pact_section(inventory: dict) -> list[str]:
+    """PACT programme contribution summary (activities per data/pact-map.json)."""
+    lines: list[str] = []
+    lines.append("## PACT programme contribution")
+    lines.append("")
+    pmap_path = pathlib.Path(__file__).resolve().parent / "data" / \
+        "pact-map.json"
+    try:
+        pmap = json.loads(pmap_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pmap = None
+
+    if not pmap:
+        lines.append("PACT activity map (`data/pact-map.json`) is not "
+                     "available in this installation.")
+        lines.append("")
+        return lines
+
+    pillars = pmap["pillars"]
+    activities = pmap["activities"]
+    contributing = [a for a in activities if a["contributes"]]
+    total = len(activities)
+    lines.append(
+        "The PACT Reference Manual (PQC Accountability and Controlled "
+        "Transition, HKUST + HKMA, November 2026) organises a bank's "
+        f"post-quantum transition into {total} workstream activities "
+        "across four pillars. This tool contributes machine-verifiable "
+        f"evidence to {len(contributing)} of them; governance, approvals "
+        "and delivery remain with the organisation's own records. "
+        "Not a conformance claim — see the framework's own disclaimer.")
+    lines.append("")
+    for pillar_key in pillars:
+        label = pillars[pillar_key]
+        rows = [a for a in contributing if a["pillar"] == pillar_key]
+        if not rows:
+            continue
+        lines.append(f"### {label}")
+        lines.append("")
+        lines.append("| Activity (§) | Evidence this tool contributes |")
+        lines.append("|---|---|")
+        for a in rows:
+            lines.append(
+                f"| {a['title']} ({a['section']}) "
+                f"| {', '.join(a['contributes'])} |")
+        lines.append("")
+    lines.append("Feature key and per-activity details: `data/pact-map.json` "
+                 "· adoption plan: `docs/pact-plan.md` · guide: "
+                 "`docs/pact-companion.md`.")
+    lines.append("")
+    return lines
+
+
 def emit(inventory: dict) -> str:
     r = inventory["readiness"]
     lines: list[str] = []
@@ -172,6 +224,8 @@ def emit(inventory: dict) -> str:
     lines.append("")
 
     lines += _certin_section(inventory)
+
+    lines += _pact_section(inventory)
 
     lines.append("## Methodology & limitations")
     lines.append("")

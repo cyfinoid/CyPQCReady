@@ -39,6 +39,21 @@ standards. All attribution requirements are honored here.
   Response Team, MeitY, Government of India — referenced, not
   redistributed. https://www.cert-in.org.in/
 
+## PACT framework references (`data/pact-map.json`, report section)
+
+- PACT Reference Manual — "PQC Accountability and Controlled Transition:
+  A post-quantum cryptography transition framework for the banking
+  industry" (HKUST + HKMA, November 2026): activity identifiers, section
+  numbers and pillar names in `data/pact-map.json` and the report's
+  "PACT programme contribution" section.
+- © November 2026 HKUST and HKMA, All Rights Reserved. **Referenced, not
+  redistributed**: the manual, its machine-readable companion, and its
+  embedded schemas are not copied into this repository or its packages.
+  `data/pact-map.json` and all related text are this project's own words.
+  The framework itself states that using it establishes neither
+  regulatory compliance nor cryptographic security; this tool's
+  contributions are evidence only, not a conformance claim.
+
 ## Standards referenced (not redistributed)
 
 - CycloneDX 1.7 (and 1.6) JSON schema — OWASP Foundation, Apache-2.0.

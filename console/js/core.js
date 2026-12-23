@@ -2305,6 +2305,53 @@
     return lines;
   }
 
+  function pactReportSection(inventory, L) {
+    // Mirror of emit_report.py _pact_section.
+    var pmap = (window.CQR_DATA && window.CQR_DATA.pactMap) || null;
+    L.push("## PACT programme contribution");
+    L.push("");
+    if (!pmap) {
+      L.push("PACT activity map (`data/pact-map.json`) is not " +
+        "available in this installation.");
+      L.push("");
+      return;
+    }
+    var pillars = pmap.pillars;
+    var activities = pmap.activities;
+    var contributing = activities.filter(function (a) {
+      return a.contributes && a.contributes.length;
+    });
+    var total = activities.length;
+    L.push("The PACT Reference Manual (PQC Accountability and Controlled " +
+      "Transition, HKUST + HKMA, November 2026) organises a bank's " +
+      "post-quantum transition into " + total + " workstream activities " +
+      "across four pillars. This tool contributes machine-verifiable " +
+      "evidence to " + contributing.length + " of them; governance, approvals " +
+      "and delivery remain with the organisation's own records. " +
+      "Not a conformance claim \u2014 see the framework's own disclaimer.");
+    L.push("");
+    Object.keys(pillars).forEach(function (pillarKey) {
+      var label = pillars[pillarKey];
+      var rows = contributing.filter(function (a) {
+        return a.pillar === pillarKey;
+      });
+      if (!rows.length) return;
+      L.push("### " + label);
+      L.push("");
+      L.push("| Activity (\u00a7) | Evidence this tool contributes |");
+      L.push("|---|---|");
+      rows.forEach(function (a) {
+        L.push("| " + a.title + " (" + a.section + ") " +
+          "| " + a.contributes.join(", ") + " |");
+      });
+      L.push("");
+    });
+    L.push("Feature key and per-activity details: `data/pact-map.json` " +
+      "\u00b7 adoption plan: `docs/pact-plan.md` \u00b7 guide: " +
+      "`docs/pact-companion.md`.");
+    L.push("");
+  }
+
   CQR.emitReport = function (inventory) {
     var r = inventory.readiness;
     var L = [];
@@ -2388,6 +2435,7 @@
     });
     L.push("");
     certinReportSection(inventory, L).forEach(function (line) { L.push(line); });
+    pactReportSection(inventory, L);
     L.push("## Methodology & limitations");
     L.push("");
     L.push("Scoring: `score = max(0, 100 - (25·critical + 10·high + 4·medium + 1·low))`; " +

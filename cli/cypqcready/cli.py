@@ -578,6 +578,40 @@ def cmd_selftest(_args) -> int:
                 print(f"vulndb: {entry['id']} suiteRegex fails to compile: "
                       f"{e}")
                 ok = False
+    # PACT activity map integrity (docs/pact-plan.md Phase A): ids unique,
+    # pillars/sections present, contribution tokens defined, pillar set
+    # complete.
+    from . import load_pact_map
+    pact = load_pact_map()
+    pact_features = set(pact.get("features") or {})
+    pact_pillars = set(pact.get("pillars") or {})
+    seen_pact_ids = set()
+    for act in pact.get("activities") or []:
+        aid = act.get("id")
+        for field in ("id", "pillar", "section", "title", "contributes",
+                      "detail"):
+            if field not in act:
+                print(f"pact-map: activity {aid!r} missing {field}")
+                ok = False
+        if aid in seen_pact_ids:
+            print(f"pact-map: duplicate activity id {aid!r}")
+            ok = False
+        seen_pact_ids.add(aid)
+        if act.get("pillar") not in pact_pillars:
+            print(f"pact-map: {aid!r} references unknown pillar "
+                  f"{act.get('pillar')!r}")
+            ok = False
+        unknown_tokens = [t for t in (act.get("contributes") or [])
+                          if t not in pact_features]
+        if unknown_tokens:
+            print(f"pact-map: {aid!r} references undefined features "
+                  f"{unknown_tokens}")
+            ok = False
+    for pillar_key in pact.get("pillars") or {}:
+        if not any((a.get("pillar") == pillar_key)
+                   for a in pact.get("activities") or []):
+            print(f"pact-map: pillar {pillar_key!r} has no activities")
+            ok = False
     from .engine import ANALYZERS
     for rule in engine.rules["rules"]:
         if rule.get("analyzer") and rule["analyzer"] not in ANALYZERS:

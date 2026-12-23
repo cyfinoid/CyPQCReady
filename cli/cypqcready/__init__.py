@@ -50,3 +50,7 @@ def load_rules() -> dict:
 
 def load_vulndb() -> dict:
     return _json.loads((PKG_DATA / "vulndb.json").read_text(encoding="utf-8"))
+
+
+def load_pact_map() -> dict:
+    return _json.loads((PKG_DATA / "pact-map.json").read_text(encoding="utf-8"))
