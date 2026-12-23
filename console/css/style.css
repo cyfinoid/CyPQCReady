@@ -59,22 +59,23 @@ body {
 }
 .tagline { margin: 2px 0 0; color: var(--dim); font-size: 13px; max-width: 640px; }
 
-.tabbar { display: flex; gap: 4px; margin-top: 14px; }
+/* header nav — anchor buttons that scroll to the one-page sections */
+.tabbar { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 .tabbar button {
   appearance: none;
-  border: 1px solid transparent;
-  border-bottom: none;
+  border: 1px solid var(--line);
   background: transparent;
   color: var(--dim);
-  padding: 8px 18px;
+  padding: 6px 14px;
   font: inherit;
+  font-size: 13.5px;
   cursor: pointer;
-  border-radius: 8px 8px 0 0;
+  border-radius: 999px;
 }
-.tabbar button:hover { color: var(--text); }
+.tabbar button:hover { color: var(--text); border-color: var(--accent-2); }
 .tabbar button.active {
-  background: var(--card);
-  border-color: var(--line);
+  background: var(--card-2);
+  border-color: var(--accent);
   color: var(--accent);
   font-weight: 600;
 }
@@ -91,12 +92,25 @@ main { padding: 20px 28px 40px; max-width: 1280px; margin: 0 auto; }
 .grid-2 { display: grid; grid-template-columns: 340px 1fr; gap: 16px; }
 @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
 
-/* loader */
-.gh-loader {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 14px;
-  margin-bottom: 14px;
+/* one-page sections (replaces the old display-toggled tabs) */
+.section { margin-top: 26px; scroll-margin-top: 96px; }
+.section h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  color: var(--accent);
 }
+
+/* hero input card */
+.hero { margin-top: 4px; }
+.token-card summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}
+.token-card summary::marker { color: var(--accent); }
+.token-card[open] summary { margin-bottom: 8px; }
+.token-card p { margin: 8px 0 0; }
+
 .gh-confirm {
   margin-top: 10px;
   padding: 10px 14px;
@@ -120,6 +134,15 @@ main { padding: 20px 28px 40px; max-width: 1280px; margin: 0 auto; }
   padding: 8px 12px;
   font: inherit;
 }
+input[type="number"] {
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  color-scheme: dark;
+}
 .gh-row input:focus { outline: none; border-color: var(--accent); }
 .gh-row .btn { white-space: nowrap; }
 .gh-meta {
@@ -130,17 +153,14 @@ main { padding: 20px 28px 40px; max-width: 1280px; margin: 0 auto; }
   min-height: 1.2em;
 }
 .gh-status.err { color: var(--critical); }
-.gh-token { margin-top: 10px; }
-.gh-token summary { cursor: pointer; color: var(--dim); font-size: 13px; }
-.gh-token p { margin: 8px 0 0; }
-.gh-token[open] summary { margin-bottom: 4px; }
 
 .dropzone {
   border: 2px dashed var(--line);
   border-radius: 10px;
-  padding: 26px;
+  padding: 16px;
   text-align: center;
   transition: border-color 0.15s, background 0.15s;
+  margin-top: 4px;
 }
 .dropzone.over { border-color: var(--accent); background: rgba(94, 234, 212, 0.05); }
 .file-buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }

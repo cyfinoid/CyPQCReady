@@ -123,6 +123,68 @@ untouched (no Python changes). `aidc-scan` clean (semgrep + gitleaks).
 
 ---
 
+## 2026-12-23 — console: simplified one-page UI (sbomplay-style) + PACT activity map (plan Phase A)
+
+**Summary:** Two user-visible changes shipped together.
+
+*UI simplification.* The user asked for a simpler console modeled on
+cyfinoid/sbomplay (single input → results below; token/help in collapsed
+cards). Changes:
+- `console/index.html` rewritten: five display-toggled tabs became
+  always-rendered sections (Overview / Inventory / Findings / Roadmap /
+  Export) under a pill anchor-nav in the sticky header; the loader card
+  shrank from ~40 lines of prose to one line + one compact dropzone +
+  collapsed paste; token/max-files/quota moved into a collapsible
+  "GitHub token" `<details>` card (open by default — the token is
+  required for repo scans, so hiding it was wrong UX and broke the gh
+  e2e fills). All element IDs preserved.
+- `console/js/app.js`: `showTab()` no longer toggles `display` — it
+  scrollIntoViews the target section and updates nav state; `renderAll()`
+  no longer yanks the page; `acceptInventory()` sets
+  `document.body.dataset.loaded = "1"` as an explicit loaded marker.
+- `console/css/style.css`: anchor-nav pills, `.section` +
+  `scroll-margin-top`, hero/token-card styles, dark `input[type=number]`
+  (was unstyled white); dropped dead `.gh-loader`/`.gh-token` rules.
+- `tests/e2e/test_console.py`: the five
+  `wait_for_selector("#ov-score")` sites became
+  `wait_for_function("document.body.dataset.loaded === '1'")` — with
+  sections always rendered, the old wait resolved before the async
+  FileReader import finished (a latent race the one-page layout exposed;
+  caught by `test_cli_inventory_roundtrip` failing with "—" instead of
+  "0"). `docs/screenshot.png` regenerated from the demo corpus.
+
+*PACT activity map (plan Phase A, docs/pact-plan.md §4).*
+- `data/pact-map.json`: 23 activities → contributing features (17 of 23;
+  6 honestly empty: leadership, resources, feasibility, design approval,
+  change packages, agility exercises). Own words only; framework is
+  © HKUST/HKMA All Rights Reserved — referenced, not redistributed.
+- Report section "PACT programme contribution" (`emit_report.py
+  _pact_section` + `core.js pactReportSection` mirror) grouped by pillar
+  in framework order; graceful fallback when the map file is unreadable.
+- `sync_data.py` syncs `pact-map.json` into the package dir and console
+  bundle; `load_pact_map()` added to `__init__.py`.
+- `selftest` validates map integrity (meta fields, 23 unique activity
+  IDs, pillar set complete, contribution tokens defined in `features`,
+  every pillar has activities).
+- `NOTICE.md`: PACT attribution section; `cli/tests/test_pact.py` (13
+  tests): map integrity, report section content/order/determinism,
+  fallback path, selftest pass + broken-map detection via
+  `mock.patch.object(cypqcready, "load_pact_map", ...)`.
+- Byte parity held: `TestDeepParity` (inventory/CDX 1.7+1.6/SPDX/SARIF/
+  report) green; data bundle regenerated via `scripts/sync_data.py`.
+
+**Commands run:** `python3 scripts/sync_data.py`;
+`PYTHONPATH=cli python3 -m pytest cli/tests -q` → 238 passed, 7 skipped;
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q` → 20 passed;
+Playwright screenshots for visual check + `docs/screenshot.png`.
+
+**Verification:** aidc-scan clean on the diff; pre-completion checklist
+self-review done (fallbacks intact — map-missing path exercised by test;
+aggregations untouched; intent statements in CHANGELOG checked against
+diff; e2e waits now data-driven, not element-presence).
+
+---
+
 ## 2026-12-22 — ci: every push was red — `build` namespace-shadowing in TestDistribution
 
 **Summary:** While investigating the user-reported ci failure (run

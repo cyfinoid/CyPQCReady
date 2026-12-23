@@ -57,6 +57,8 @@
     state.inventory = inventory;
     state.source = sourceLabel;
     renderAll();
+    // Explicit "data is on screen" marker for tests and keyboard flows.
+    document.body.dataset.loaded = "1";
     toast("Loaded " + sourceLabel + " — " + inventory.readiness.findingsCount +
       " findings, grade " + inventory.readiness.grade);
   }
@@ -328,15 +330,18 @@
 
   // -------------------------------------------------------------- rendering
 
+  // Sections live on one page (sbomplay-style); the header nav scrolls to
+  // them. Every section stays rendered, so anchors are just scroll targets.
   var TABS = ["overview", "inventory", "findings", "roadmap", "outputs"];
 
   function showTab(tab) {
-    TABS.forEach(function (t) {
-      $("#tab-" + t).style.display = t === tab ? "" : "none";
-    });
     $$(".tabbar button").forEach(function (b) {
       b.classList.toggle("active", b.dataset.tab === tab);
     });
+    var target = document.getElementById("tab-" + tab);
+    if (target && TABS.indexOf(tab) !== -1) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   function renderAll() {
@@ -347,7 +352,6 @@
     renderFindings(inv);
     renderRoadmap(inv);
     renderOutputs(inv);
-    showTab("overview");
   }
 
   function renderOverview(inv) {
@@ -604,6 +608,8 @@
       b.addEventListener("click", function () { showTab(b.dataset.tab); });
     });
 
+    // (both input paths stay visible — no hidden panes, no source tabs)
+
     var drop = $("#dropzone");
     ["dragover", "dragenter"].forEach(function (ev) {
       drop.addEventListener(ev, function (e) {
@@ -658,8 +664,6 @@
       if (state.inventory) renderFindings(state.inventory);
     });
     $("#validate-btn").addEventListener("click", validateCurrent);
-
-    showTab("overview");
   }
 
   document.addEventListener("DOMContentLoaded", wire);

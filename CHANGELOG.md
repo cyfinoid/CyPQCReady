@@ -25,6 +25,28 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   (decisions/approvals/packages), HK QPI scoring, and any
   redistribution of manual text or schema (manual is All Rights
   Reserved). Plan, phases and verification: `docs/pact-plan.md`.
+- **PACT activity map + report section (plan Phase A).** New
+  `data/pact-map.json` maps all 23 PACT workstream activities to the tool
+  features that contribute evidence for each (17 of 23; governance,
+  approvals, feasibility, capability exercises honestly contribute
+  nothing). The readiness report gains a "PACT programme contribution"
+  section driven by the map, mirrored byte-identically in the console
+  engine; `selftest` validates the map's integrity (unique IDs, pillar
+  coverage, defined feature tokens); `NOTICE.md` records the
+  referenced-not-redistributed licensing position.
+
+### Changed
+
+- **Console UI simplified to a one-page layout** (sbomplay-style): the
+  five display-toggled tabs became always-rendered sections reached by a
+  pill anchor-nav; the loader card lost its three paragraphs of token
+  prose (one line now) and pairs the GitHub input with a compact
+  dropzone; the token field, max-files and quota check moved into a
+  collapsible "GitHub token" card (open by default — the token is
+  required for repo scans). Every element ID and workflow is preserved,
+  so the e2e suite needed only a load-signal fix: scans now set
+  `body[data-loaded="1"]` and tests wait on that instead of a selector
+  that is statically present. README screenshot regenerated.
 
 - **CERT-In v2.0 Phase 3 — CSAF 2.0 advisories + linkage docs.**
   `cypqcready scan --format csaf` emits a minimal CSAF 2.0 security

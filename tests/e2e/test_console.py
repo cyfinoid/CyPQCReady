@@ -106,7 +106,7 @@ class TestConsoleDemo:
     def test_demo_corpus_end_to_end(self, page):
         page.goto(_uri("index.html"))
         page.click("#demo-btn")
-        page.wait_for_selector("#ov-score")
+        page.wait_for_function("document.body.dataset.loaded === '1'")
         assert page.text_content("#ov-score").strip() == "0"
         assert page.text_content("#ov-grade").strip() == "F"
         assert "89" in (page.text_content("#ov-meta") or "")
@@ -140,7 +140,7 @@ class TestConsoleImport:
         inv_file = REPO / ".e2e-tmp-inventory.json"
         inv_file.write_text(json.dumps(cli_inventory), encoding="utf-8")
         page.set_input_files("#file-input", str(inv_file))
-        page.wait_for_selector("#ov-score")
+        page.wait_for_function("document.body.dataset.loaded === '1'")
         assert page.text_content("#ov-score").strip() == str(GOLDEN["score"])
         assert page.text_content("#ov-grade").strip() == GOLDEN["grade"]
         assert str(GOLDEN["findings"]) in (page.text_content("#ov-meta") or "")
@@ -167,7 +167,7 @@ class TestConsoleImport:
             }],
         }), encoding="utf-8")
         page.set_input_files("#file-input", str(sg_file))
-        page.wait_for_selector("#ov-score")
+        page.wait_for_function("document.body.dataset.loaded === '1'")
         assert page.text_content("#ov-grade").strip() in ("A", "B", "C", "D", "F")
         assert "semgrep" in page.text_content("#ov-meta")
         sg_file.unlink()
@@ -204,7 +204,7 @@ class TestConsoleImport:
             }],
         }), encoding="utf-8")
         page.set_input_files("#file-input", str(cbom_file))
-        page.wait_for_selector("#ov-score")
+        page.wait_for_function("document.body.dataset.loaded === '1'")
         meta_text = page.text_content("#ov-meta") or ""
         assert "cbom" in meta_text, meta_text
         # the asset was recognized as quantum-ready via the registry
@@ -246,7 +246,7 @@ class TestConsoleImport:
         f = REPO / ".e2e-tmp-hostile.json"
         f.write_text(json.dumps(hostile), encoding="utf-8")
         page.set_input_files("#file-input", str(f))
-        page.wait_for_selector("#ov-score")
+        page.wait_for_function("document.body.dataset.loaded === '1'")
         page.wait_for_timeout(200)
         # the exploit never ran…
         assert page.evaluate("window.__pwned") is None

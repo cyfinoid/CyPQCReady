@@ -13,10 +13,8 @@
       <span class="brand-mark">🛡️</span>
       <div>
         <h1>CyPQCReady</h1>
-        <p class="tagline">Enterprise readiness for the post-quantum era —
-          discover, classify, plan. <strong>100% client-side: pointed at a
-          GitHub repo, sources are fetched straight into this tab; your code
-          never touches a cypqcready server (there isn't one).</strong></p>
+        <p class="tagline">Post-quantum readiness — discover, classify, plan.
+          100% client-side; your code never leaves this tab.</p>
       </div>
     </div>
     <nav class="tabbar" aria-label="sections">
@@ -24,36 +22,19 @@
       <button data-tab="inventory">Inventory</button>
       <button data-tab="findings">Findings</button>
       <button data-tab="roadmap">Roadmap</button>
-      <button data-tab="outputs">Export CBOM</button>
+      <button data-tab="outputs">Export</button>
     </nav>
   </header>
 
   <main>
-    <section id="loader" class="card">
-      <div class="gh-loader">
-        <p><strong>Point at a GitHub repository to scan it — selectively</strong></p>
+    <!-- input -->
+    <section id="loader" class="hero">
+      <div class="card">
         <div class="gh-row">
           <input id="gh-input" type="text" autocomplete="off" spellcheck="false"
-            placeholder="owner/repo · or https://github.com/owner/repo/tree/branch[/subdir]">
-          <button class="btn primary" id="gh-btn">Plan scan</button>
+            placeholder="Scan a GitHub repo — owner/repo or https://github.com/owner/repo/tree/branch[/subdir]">
+          <button class="btn primary" id="gh-btn">Scan repo</button>
           <button class="btn" id="gh-cancel" style="display:none">Cancel</button>
-        </div>
-        <p class="gh-meta dim small">A <strong>GitHub token is required</strong>
-          (fine-grained, <em>public repositories (read-only)</em> — no other
-          scope; stays in memory, sent only to <code>api.github.com</code>).
-          Big repositories are <strong>not</strong> downloaded whole: the
-          code-search API pinpoints crypto-relevant files, they are ranked
-          (search hits → crypto-named paths → configs → fill) and only the
-          top slice is fetched — you confirm the plan before anything is
-          fetched.</p>
-        <div class="gh-row">
-          <label class="dim small">max files
-            <input id="gh-max" type="number" min="25" max="1000" value="300"
-              style="width:6em">
-          </label>
-          <input id="gh-token" type="password" autocomplete="off"
-            placeholder="GitHub token (required) — fine-grained, public-repos read-only">
-          <button class="btn" id="gh-token-check">Check quota</button>
         </div>
         <div id="gh-confirm" class="gh-confirm" style="display:none">
           <span id="gh-plan-text"></span>
@@ -64,37 +45,55 @@
           <span id="gh-status" class="gh-status small"></span>
           <span id="gh-quota" class="gh-quota dim small"></span>
         </div>
-        <p class="dim small">Create a fine-grained token with zero permissions
-          — it grants nothing, it only identifies you for the higher quota.
-          The token stays in this tab (memory only, never persisted) and is
-          sent only to <code>api.github.com</code>. Source files are
-          retrieved from <code>raw.githubusercontent.com</code> and scanned
-          locally in this tab; nothing is uploaded anywhere.
-        </p>
-      </div>
-      <div id="dropzone" class="dropzone">
-        <p><strong>…or drop files / JSON documents here</strong></p>
-        <p class="dim">Files are scanned with the built-in rule engine in your
-          browser. JSON documents (cypqcready inventory, semgrep
-          <code>--json</code>, SARIF 2.1.0, CycloneDX CBOM) are imported.
-          Have a source tree locally? Its GitHub URL works best above.</p>
-        <div class="file-buttons">
-          <label class="btn">Choose files<input type="file" id="file-input" multiple></label>
-          <button class="btn primary" id="demo-btn">▶ Load demo corpus</button>
+        <p class="dim small">Only crypto-relevant files are fetched (you confirm
+          the plan first). Repo scans need a GitHub token — no scopes, memory
+          only, sent just to <code>api.github.com</code>. Set it under
+          “GitHub token” below.</p>
+
+        <div id="dropzone" class="dropzone">
+          <p><strong>…or drop source files / JSON documents</strong>
+            <span class="dim small">— inventory, semgrep <code>--json</code>,
+            SARIF 2.1.0 and CycloneDX CBOM are imported; everything else is
+            scanned locally.</span></p>
+          <div class="file-buttons">
+            <label class="btn">Choose files<input type="file" id="file-input" multiple></label>
+            <button class="btn primary" id="demo-btn">▶ Load demo corpus</button>
+          </div>
         </div>
+        <details class="paste">
+          <summary>paste JSON instead</summary>
+          <textarea id="paste-area" rows="6"
+            placeholder='{"results": [...]}  ·  {"runs": [...]}  ·  {"bomFormat": "CycloneDX", ...}  ·  {"tool": "cypqcready", ...}'></textarea>
+          <button class="btn" id="paste-btn">Import pasted JSON</button>
+        </details>
       </div>
-      <details class="paste">
-        <summary>…or paste JSON (semgrep / SARIF / CBOM / inventory)</summary>
-        <textarea id="paste-area" rows="6"
-          placeholder='{"results": [...]}  ·  {"runs": [...]}  ·  {"bomFormat": "CycloneDX", ...}  ·  {"tool": "cypqcready", ...}'></textarea>
-        <button class="btn" id="paste-btn">Import pasted JSON</button>
+
+      <details class="card token-card" open>
+        <summary>GitHub token <span class="dim small">— required for repo
+          scans · fine-grained, zero permissions · stays in memory, never
+          stored</span></summary>
+        <div class="gh-row">
+          <input id="gh-token" type="password" autocomplete="off"
+            placeholder="ghp_… or github_pat_… (public repos read-only)">
+          <label class="dim small">max files
+            <input id="gh-max" type="number" min="25" max="1000" value="300"
+              style="width:6em">
+          </label>
+          <button class="btn" id="gh-token-check">Check quota</button>
+        </div>
+        <p class="dim small">A zero-permission token grants nothing — it only
+          lifts the API quota from 60 to 5,000 requests/hour so pointed scans
+          can list trees and run code search. It is sent only to
+          <code>api.github.com</code>; file contents come from
+          <code>raw.githubusercontent.com</code> and are scanned locally.</p>
       </details>
     </section>
 
     <div id="toast" class="toast" role="status"></div>
 
-    <!-- Overview -->
-    <section id="tab-overview" class="tab">
+    <!-- results: one page, always rendered -->
+    <section id="tab-overview" class="section">
+      <h2>Overview</h2>
       <div class="grid-2">
         <div class="card score-card">
           <div class="score-wrap">
@@ -121,14 +120,14 @@
       <div class="card">
         <h3>NIST IR 8547 transition timeline</h3>
         <div id="ov-timeline" class="timeline"></div>
-        <p class="dim small">Timeline from NIST IR 8547 (final, October 2026), EO 14412
-          and OMB M-26-15. Quantum-vulnerable public-key cryptography: deprecated
-          after 2030, disallowed after 2035.</p>
+        <p class="dim small">Quantum-vulnerable public-key cryptography:
+          deprecated after 2030, disallowed after 2035 (NIST IR 8547, final,
+          October 2026).</p>
       </div>
     </section>
 
-    <!-- Inventory -->
-    <section id="tab-inventory" class="tab" style="display:none">
+    <section id="tab-inventory" class="section">
+      <h2>Inventory</h2>
       <div class="card">
         <div class="toolbar">
           <h3>Crypto asset inventory <span id="inv-count" class="dim small"></span></h3>
@@ -147,8 +146,8 @@
       </div>
     </section>
 
-    <!-- Findings -->
-    <section id="tab-findings" class="tab" style="display:none">
+    <section id="tab-findings" class="section">
+      <h2>Findings</h2>
       <div class="card">
         <div class="toolbar">
           <h3>Findings <span id="fnd-count" class="dim small"></span></h3>
@@ -167,24 +166,23 @@
               <th>Line</th><th>Severity</th><th>Rule</th><th>Finding</th>
               <th>Location</th><th>Match</th><th>Algorithm</th>
             </tr></thead>
-            <tbody id="fnd-body"></tbody>
+            <tbody id="fnd-body"><tr><td colspan="7" class="dim">load data to begin</td></tr></tbody>
           </table>
         </div>
       </div>
     </section>
 
-    <!-- Roadmap -->
-    <section id="tab-roadmap" class="tab" style="display:none">
+    <section id="tab-roadmap" class="section">
+      <h2>Roadmap</h2>
       <div id="roadmap"></div>
     </section>
 
-    <!-- Outputs -->
-    <section id="tab-outputs" class="tab" style="display:none">
+    <section id="tab-outputs" class="section">
+      <h2>Export</h2>
       <div class="card">
         <h3>Export artifacts</h3>
-        <p class="dim">Generated locally from the loaded inventory. The CycloneDX
-          CBOM is schema-shaped per bom-1.7 / bom-1.6; SPDX 3.0.1 carries crypto
-          assets via the standard <code>extension_CdxPropertiesExtension</code>.</p>
+        <p class="dim small">Generated locally from the loaded inventory.
+          Double-click a button to preview it before download.</p>
         <div id="outputs-buttons" class="outputs-buttons"></div>
         <div class="toolbar" style="margin-top:1rem">
           <button class="btn" id="validate-btn">Validate emitted CBOM</button>
@@ -197,11 +195,11 @@
   </main>
 
   <footer class="footer">
-    <span>CyPQCReady 0.1.0 — Apache-2.0 · standards: CycloneDX 1.7/1.6 CBOM ·
-      SPDX 3.0.1 · SARIF 2.1.0 · transition data: NIST IR 8547 (final, Oct 2026) ·
-      OIDs: NIST CSOR · vocabulary: SPDX Cryptographic Algorithms List</span>
-    <span class="dim">Not legal or compliance advice. Regex detection finds usage,
-      not runtime negotiation.</span>
+    <span>CyPQCReady 0.1.0 — Apache-2.0 · CycloneDX 1.7/1.6 CBOM · SPDX 3.0.1 ·
+      SARIF 2.1.0 · NIST IR 8547 (Oct 2026) · OIDs: NIST CSOR · vocabulary:
+      SPDX Cryptographic Algorithms List</span>
+    <span class="dim">Not legal or compliance advice. Regex detection finds
+      usage, not runtime negotiation.</span>
   </footer>
 
   <script src="js/data.js"></script>
