@@ -708,6 +708,14 @@
     $("#gh-cancel").addEventListener("click", cancelGithub);
     $("#gh-token-check").addEventListener("click", checkGithubQuota);
 
+    // Footer version comes from the synced bundle (cli/pyproject.toml is
+    // the single source of truth) — never hardcoded here.
+    var footerVersion = $("#footer-version");
+    if (footerVersion) {
+      footerVersion.textContent = "CyPQCReady " +
+        ((window.CQR_DATA && window.CQR_DATA.version) || CQR.VERSION);
+    }
+
     $("#inv-filter").addEventListener("input", function () {
       if (state.inventory) renderInventory(state.inventory);
     });

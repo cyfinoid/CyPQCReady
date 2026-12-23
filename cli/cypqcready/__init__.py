@@ -18,22 +18,24 @@ INVENTORY_SCHEMA = "cypqcready.inventory/2"
 def _resolve_version() -> str:
     # The version must always agree with cli/pyproject.toml (the release
     # pipeline enforces tag==pyproject and verifies it post-publish), so it
-    # is never hardcoded here: installed runs read the distribution
-    # metadata (what pip/uv installed), source-tree runs parse the
-    # neighboring pyproject.toml. If neither is available, fail loudly via
-    # the sentinel rather than reporting a stale number.
+    # is never hardcoded here. A neighboring pyproject.toml is
+    # authoritative for source-tree runs: an egg-info left in the tree by
+    # an earlier build would otherwise shadow the real version with stale
+    # metadata. Installed runs (no neighboring pyproject) read the
+    # distribution metadata. If neither is available, fail loudly via the
+    # sentinel rather than reporting a stale number.
     import importlib.metadata as _metadata
 
-    try:
-        return _metadata.version("cypqcready")
-    except _metadata.PackageNotFoundError:
-        pass
     pyproject = _pl.Path(__file__).resolve().parent.parent / "pyproject.toml"
     if pyproject.is_file():
         m = _re.search(r'^version = "(.+)"',
                        pyproject.read_text(encoding="utf-8"), _re.M)
         if m:
             return m.group(1)
+    try:
+        return _metadata.version("cypqcready")
+    except _metadata.PackageNotFoundError:
+        pass
     return "0.0.0+unknown"
 
 

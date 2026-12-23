@@ -168,14 +168,13 @@ class TestVersionResolution(unittest.TestCase):
     Regression guard for the release pipeline's post-publish verification:
     release-pypi.yml pins the *published* version and compares it against
     `cypqcready --version`. Those only agree if __version__ resolves from
-    installed-distribution metadata (installed runs) or the neighboring
-    pyproject.toml (source-tree runs) instead of a hardcoded number.
-    """
+    the neighboring pyproject.toml (source-tree runs — authoritative, so a
+    stale egg-info left by an earlier build can never shadow the real
+    version) or from installed-distribution metadata (installed runs have
+    no neighboring pyproject)."""
 
     def test_version_matches_declared_source_of_truth(self):
         import re
-        from importlib.metadata import PackageNotFoundError
-        from importlib.metadata import version as dist_version
 
         from cypqcready import __version__
 
@@ -183,11 +182,7 @@ class TestVersionResolution(unittest.TestCase):
             r'^version = "(.+)"',
             (CLI / "pyproject.toml").read_text(encoding="utf-8"),
             re.M).group(1)
-        try:
-            expected = dist_version("cypqcready")
-        except PackageNotFoundError:
-            expected = declared
-        self.assertEqual(__version__, expected)
+        self.assertEqual(__version__, declared)
         # resolution must never fall through to the sentinel
         self.assertNotEqual(__version__, "0.0.0+unknown")
 
@@ -198,6 +193,22 @@ class TestVersionResolution(unittest.TestCase):
         self.assertNotIn("dynamic", text.split("[project]")[1].split("[")[0],
                          "[project] must declare version statically — the "
                          "release workflow rewrites it via sed")
+
+    def test_console_bundle_carries_the_same_version(self):
+        # scripts/sync_data.py injects the pyproject version into the
+        # console bundle (CQR.VERSION / footer); a bump is one edit.
+        import json
+        import re
+
+        declared = re.search(
+            r'^version = "(.+)"',
+            (CLI / "pyproject.toml").read_text(encoding="utf-8"),
+            re.M).group(1)
+        data_js = (REPO / "console" / "js" / "data.js").read_text(
+            encoding="utf-8")
+        payload = json.loads(data_js.split("window.CQR_DATA = ", 1)[1]
+                             .rstrip(";\n"))
+        self.assertEqual(payload["version"], declared)
 
 
 if __name__ == "__main__":

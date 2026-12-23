@@ -10,6 +10,8 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-23
+
 ### Added
 
 - **PACT adoption plan** — reviewed the HKMA/HKUST *PACT Digital
@@ -123,6 +125,12 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Changed
 
+- **Release engineering: version single-source-of-truth.** The console
+  previously hardcoded `0.1.0` in ten places (`core.js`, footer);
+  `scripts/sync_data.py` now injects the release version from
+  `cli/pyproject.toml` into the bundle (`CQR.VERSION` / footer), so a
+  version bump is one edit and CLI↔console versions can never drift.
+  Version 0.2.0.
 - **Console restyled with sbomplay's design system** (hand-rolled CSS —
   no framework, no npm, offline-safe): adopted the cyfinoid/sbomplay
   palette as theme variables (light default `#fafafa/#ffffff/#f5f5f5`

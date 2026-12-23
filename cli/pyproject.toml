@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cypqcready"
-version = "0.1.0"
+version = "0.2.0"
 description = "Post-quantum cryptography readiness scanner: crypto asset discovery, quantum-risk classification (NIST IR 8547), CycloneDX CBOM + SPDX 3.0.1 CBOM emission, SARIF, and migration roadmap. Stdlib-only, fully offline."
 readme = "README.md"
 requires-python = ">=3.10"
