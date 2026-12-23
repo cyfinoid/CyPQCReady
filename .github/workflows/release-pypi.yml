@@ -87,6 +87,19 @@ jobs:
             grep -n "^version" cli/pyproject.toml || true
             exit 1
           fi
+          # The rewrite is intentional, EPHEMERAL drift: the version-sync
+          # tests (test_golden sync check, test_packaging bundle-version
+          # equality) compare cli/pyproject.toml against the committed
+          # console/js/data.js, so any dispatch input that differs from the
+          # committed version fails the suite (hit in practice with
+          # 0.2.0.dev1 on 2026-12-23). Regenerate the generated artifacts
+          # from the rewritten pyproject so the ephemeral tree is
+          # self-consistent. Nothing here is committed or shipped: the
+          # distribution audit forbids console assets in the wheel, and the
+          # tag path never rewrites (its tree is already consistent).
+          python3 scripts/sync_data.py
+          python3 scripts/sync_data.py --check
+          grep -q "\"version\":\"${VERSION_INPUT}\"" console/js/data.js
           echo "building cypqcready ${VERSION_INPUT} for TestPyPI dry run"
           grep -m1 '^version' cli/pyproject.toml
 
