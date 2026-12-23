@@ -403,6 +403,48 @@ class TestCliProgramme(unittest.TestCase):
         from cypqcready.validate import validate_cdx
         self.assertEqual(validate_cdx(cbom), [])
 
+    def test_report_timing_lines(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "report", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            report = Path(tmp).read_text()
+        self.assertIn("*Required start: 2030-05-05 (urgency: high; "
+                      "migration 180d + contingency 60d)*", report)
+        self.assertIn("*Required start: 2030-11-01 (urgency: high; "
+                      "migration 365d + contingency 60d)*", report)
+        self.assertNotIn("add migration estimates", report)
+        # without a programme the dated phases stay explicitly unresolved
+        with tempfile_out() as tmp2:
+            self.run_cli([
+                "scan", str(DEMO), "--format", "report", "--out", str(tmp2),
+                "--now", "2026-12-23T00:00:00Z"])
+            plain = Path(tmp2).read_text()
+        self.assertIn("*Required start: unresolved — add migration estimates "
+                      "to the programme file (deadline 2030-12-31, "
+                      "urgency: high)*", plain)
+        self.assertIn("deadline 2035-12-31, urgency: medium)", plain)
+        # exactly the three dated phases carry the line (0/1 have none)
+        self.assertEqual(plain.count("Required start: unresolved"), 3)
+
+    def test_cbom_timing_annotations(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "cbom", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            cbom = json.loads(Path(tmp).read_text())
+        props = {p["name"]: p["value"] for p in
+                 cbom["metadata"]["component"]["properties"]}
+        self.assertEqual(
+            props["cypqcready:pact:roadmapTiming"],
+            "p2:calculated:2030-05-05:high; "
+            "p3:calculated:2030-11-01:high; "
+            "p4:calculated:2035-05-05:medium")
+        self.assertEqual(props["cypqcready:pact:threatScenarioDate"],
+                         "2030-06-30")
+
     def test_validate_pact_profile(self):
         code, out, _ = self.run_cli([
             "validate", str(EXAMPLE_PROGRAMME), "--profile", "pact"])
@@ -452,6 +494,125 @@ class tempfile_out:
     def __exit__(self, *exc):
         Path(self.path).unlink(missing_ok=True)
         return False
+
+
+class TestRoadmapTiming(unittest.TestCase):
+    """Plan Phase C: dated roadmap (required_start = deadline − migration
+    − contingency; urgency per phase; unresolved stays explicit)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.programme = json.loads(EXAMPLE_PROGRAMME.read_text())
+        cls.inv = _demo_inventory(cls.programme)
+        cls.inv_plain = _demo_inventory()
+
+    def test_defaults_without_programme(self):
+        phases = self.inv_plain["roadmap"]
+        self.assertEqual([p["phase"] for p in phases], [0, 1, 2, 3, 4])
+        for ph in phases:
+            self.assertIsNone(ph["requiredStart"])
+            self.assertEqual(ph["resolution"], "unresolved")
+            self.assertIsNone(ph["timing"])
+        self.assertIsNone(phases[0]["deadlineDate"])
+        self.assertIsNone(phases[1]["deadlineDate"])
+        self.assertEqual(phases[2]["deadlineDate"], "2030-12-31")
+        self.assertEqual(phases[3]["deadlineDate"], "2031-12-31")
+        self.assertEqual(phases[4]["deadlineDate"], "2035-12-31")
+        urgencies = {p["phase"]: p["urgency"] for p in phases}
+        self.assertEqual(urgencies,
+                         {0: "low", 1: "critical", 2: "high", 3: "high",
+                          4: "medium"})
+
+    def test_calculated_with_example_programme(self):
+        phases = {p["phase"]: p for p in self.inv["roadmap"]}
+        p2 = phases[2]
+        self.assertEqual(p2["resolution"], "calculated")
+        self.assertEqual(p2["requiredStart"], "2030-05-05")  # deadline − 240d
+        self.assertEqual(p2["timing"],
+                         {"migrationDays": 180, "contingencyDays": 60})
+        p3 = phases[3]
+        self.assertEqual(p3["requiredStart"], "2030-11-01")  # deadline − 425d
+        self.assertEqual(p3["timing"]["migrationDays"], 365)
+        self.assertEqual(p3["timing"]["contingencyDays"], 60)
+        self.assertEqual(phases[4]["requiredStart"], "2035-05-05")
+        # phases without a structured deadline stay unresolved
+        self.assertEqual(phases[0]["resolution"], "unresolved")
+        self.assertEqual(phases[1]["resolution"], "unresolved")
+
+    def test_unresolved_stays_explicit_when_estimates_missing(self):
+        prog = json.loads(json.dumps(self.programme))
+        prog["timing"] = {"contingencyDays": 30}  # no migration estimate
+        inv = _demo_inventory(prog)
+        for ph in inv["roadmap"]:
+            if ph["deadlineDate"]:
+                self.assertEqual(ph["resolution"], "unresolved")
+                self.assertIsNone(ph["requiredStart"])
+                self.assertIsNone(ph["timing"])
+
+    def test_urgency_override_and_explicit_zero_contingency(self):
+        prog = json.loads(json.dumps(self.programme))
+        prog["timing"]["phases"]["2"] = {"urgency": "critical",
+                                         "migrationDays": 90,
+                                         "contingencyDays": 0}
+        inv = _demo_inventory(prog)
+        p2 = inv["roadmap"][2]
+        self.assertEqual(p2["urgency"], "critical")
+        self.assertEqual(p2["requiredStart"], "2030-10-02")  # deadline − 90d
+        self.assertEqual(p2["timing"]["contingencyDays"], 0)
+
+    def test_timing_echo_in_pact_block(self):
+        t = self.inv["pact"]["timing"]
+        self.assertEqual(t["migrationDays"], 180)
+        self.assertEqual(t["contingencyDays"], 60)
+        self.assertEqual(t["threatScenarioDate"], "2030-06-30")
+        self.assertEqual(t["phases"]["3"]["migrationDays"], 365)
+        self.assertIsNone(t["phases"]["3"]["contingencyDays"])
+
+    def test_no_timing_key_means_null_echo(self):
+        prog = json.loads(json.dumps(self.programme))
+        del prog["timing"]
+        inv = _demo_inventory(prog)
+        self.assertIsNone(inv["pact"]["timing"])
+        self.assertEqual(inv["roadmap"][2]["resolution"], "unresolved")
+
+
+class TestTimingValidation(unittest.TestCase):
+    def _with_timing(self, timing):
+        prog = json.loads(json.dumps(VALID_PROGRAMME))
+        prog["timing"] = timing
+        return validate_programme(prog)
+
+    def test_valid_timing(self):
+        self.assertEqual(self._with_timing({
+            "migrationDays": 180, "contingencyDays": 30,
+            "threatScenarioDate": "2030-06-30",
+            "phases": {"2": {"migrationDays": 365,
+                             "urgency": "critical"}}}), [])
+
+    def test_bad_ints_including_bools(self):
+        issues = self._with_timing({"migrationDays": 0})
+        self.assertTrue(any("migrationDays" in i for i in issues))
+        issues = self._with_timing({"migrationDays": True})
+        self.assertTrue(any("migrationDays" in i for i in issues))
+        issues = self._with_timing({"contingencyDays": 1.5})
+        self.assertTrue(any("contingencyDays" in i for i in issues))
+
+    def test_bad_urgency(self):
+        issues = self._with_timing(
+            {"phases": {"2": {"urgency": "apocalyptic"}}})
+        self.assertTrue(any("urgency" in i for i in issues))
+
+    def test_bad_phase_key(self):
+        issues = self._with_timing({"phases": {"9": {"migrationDays": 10}}})
+        self.assertTrue(any("unknown phase key" in i for i in issues))
+
+    def test_unknown_timing_keys(self):
+        issues = self._with_timing({"perClassification": {}})
+        self.assertTrue(any("unknown keys" in i for i in issues))
+
+    def test_bad_threat_date(self):
+        issues = self._with_timing({"threatScenarioDate": "2030-13-01"})
+        self.assertTrue(any("real calendar date" in i for i in issues))
 
 
 class TestSelftestIntegrity(unittest.TestCase):

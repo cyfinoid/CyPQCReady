@@ -104,6 +104,36 @@ replacement, and the citation (e.g. "IR 8547 Table 4").
 5. **Inventory-only assets** (certificates, keys) inform discovery but not
    scoring.
 
+## Dated roadmap (required-start timing)
+
+Each roadmap phase carries a structured deadline (`2030-12-31`,
+`2031-12-31`, `2035-12-31` per NIST IR 8547) and, when the programme file
+supplies estimates, a computed required-start date:
+
+```
+required_start = deadline − migration_days − contingency_days
+```
+
+- **Urgency, migration difficulty, required start and feasible delivery
+  order are distinct quantities** — urgency comes from the phase's
+  protection role (per-phase default, overridable via
+  `timing.phases[phase].urgency`), required start is pure arithmetic, and
+  delivery order additionally depends on dependencies and capacity.
+- **Unresolved stays explicit.** Without a migration estimate the phase
+  reports `resolution: "unresolved"` with no invented date — a missing
+  estimate is never silently zero.
+- **Quantum-threat dates are approved planning assumptions, not
+  predictions** (`timing.threatScenarioDate` is echoed as a documented
+  assumption in outputs).
+- Contingency defaults to 0 when unset but is always shown explicitly in
+  the computed line (`migration 180d + contingency 60d`), so a zero
+  allowance is a visible choice, not an accident.
+
+Inputs live in the programme file (`pact-programme.json`, `timing` key) —
+see `docs/pact-companion.md`. Per PACT's qualification: changing the
+schedule does not change the underlying protection need or binding
+deadline.
+
 Change any of the above by editing `data/rules.json` /
 `data/registry.json`, regenerating with `scripts/sync_data.py`, and
 updating the golden tests (`cli/tests/test_golden.py`,

@@ -38,10 +38,11 @@ ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 PROVENANCE_VALUES = ("fictional", "operational")
+URGENCY_VALUES = ("critical", "high", "medium", "low")
 
 TOP_LEVEL_KEYS = {"$schema", "datasetId", "title", "provenance",
                   "classification", "estates", "outcomes", "uses",
-                  "dependencies"}
+                  "dependencies", "timing"}
 ESTATE_KEYS = {"id", "title", "owner", "scope", "exclusions"}
 OUTCOME_KEYS = {"id", "title", "owner", "protection", "consequences",
                 "protectionPeriod"}
@@ -51,6 +52,10 @@ DEPENDENCY_KEYS = {"id", "title", "useRefs", "controller", "internalOwner",
                    "supplierCommittedBy", "constraints", "updates"}
 MATCH_KEYS = {"paths", "ruleIds"}
 UPDATE_KEYS = {"at", "state", "rationale"}
+TIMING_KEYS = {"migrationDays", "contingencyDays", "threatScenarioDate",
+               "phases"}
+PHASE_TIMING_KEYS = {"migrationDays", "contingencyDays", "urgency"}
+VALID_PHASE_KEYS = {"0", "1", "2", "3", "4"}
 
 
 class ProgrammeError(ValueError):
@@ -89,6 +94,59 @@ def _check_record_common(rec: object, where: str, issues: list[str]) -> None:
         issues.append(f"{where}.title: must be a non-empty string")
 
 
+def _check_int(value: object, where: str, minimum: int,
+               issues: list[str]) -> None:
+    if value is None:
+        return
+    # bool is an int subclass in Python — reject it like JS would.
+    if not isinstance(value, int) or isinstance(value, bool) or \
+            value < minimum:
+        issues.append(f"{where}: must be an integer >= {minimum}, "
+                      f"got {value!r}")
+
+
+def _check_timing(timing: object, issues: list[str]) -> None:
+    if not isinstance(timing, dict):
+        issues.append("timing: must be an object")
+        return
+    unknown = set(timing) - TIMING_KEYS
+    if unknown:
+        issues.append(f"timing: unknown keys {sorted(unknown)}")
+    _check_int(timing.get("migrationDays"), "timing.migrationDays", 1,
+               issues)
+    _check_int(timing.get("contingencyDays"), "timing.contingencyDays", 0,
+               issues)
+    _check_date(timing.get("threatScenarioDate"),
+                "timing.threatScenarioDate", issues)
+    phases = timing.get("phases")
+    if phases is not None:
+        if not isinstance(phases, dict):
+            issues.append("timing.phases: must be an object keyed by "
+                          'phase number ("0"…"4")')
+            return
+        for key, value in phases.items():
+            if key not in VALID_PHASE_KEYS:
+                issues.append(f"timing.phases.{key}: unknown phase key "
+                              f'(valid: "0"…"4")')
+                continue
+            if not isinstance(value, dict):
+                issues.append(f"timing.phases.{key}: must be an object")
+                continue
+            unknown_p = set(value) - PHASE_TIMING_KEYS
+            if unknown_p:
+                issues.append(f"timing.phases.{key}: unknown keys "
+                              f"{sorted(unknown_p)}")
+            _check_int(value.get("migrationDays"),
+                       f"timing.phases.{key}.migrationDays", 1, issues)
+            _check_int(value.get("contingencyDays"),
+                       f"timing.phases.{key}.contingencyDays", 0, issues)
+            if value.get("urgency") is not None and \
+                    value["urgency"] not in URGENCY_VALUES:
+                issues.append(f"timing.phases.{key}.urgency: must be one "
+                              f"of {URGENCY_VALUES}, got "
+                              f"{value['urgency']!r}")
+
+
 def validate_programme(data: object) -> list[str]:
     """Full structural + semantic validation. Returns a list of issues;
     an empty list means the programme is well-formed and internally
@@ -110,6 +168,8 @@ def validate_programme(data: object) -> list[str]:
     if data.get("classification") is not None and \
             not _nonempty_string(data["classification"]):
         issues.append("classification: must be a non-empty string when set")
+    if data.get("timing") is not None:
+        _check_timing(data["timing"], issues)
     unknown = set(data) - TOP_LEVEL_KEYS
     if unknown:
         issues.append(f"unknown top-level keys: {sorted(unknown)}")
@@ -411,6 +471,38 @@ def asset_attributions(programme: dict, assets: list[dict],
     return out
 
 
+def _timing_echo(timing: object) -> dict:
+    """Normalised timing inputs for the inventory pact block (mirrored in
+    core.js). Defensive against console-dropped unvalidated programmes."""
+    def _int_or_none(value: object) -> object:
+        return value if isinstance(value, int) and \
+            not isinstance(value, bool) else None
+
+    if not isinstance(timing, dict):
+        return None
+    phases = timing.get("phases")
+    phases_out: dict = {}
+    if isinstance(phases, dict):
+        for key in sorted(phases):
+            value = phases[key]
+            if not isinstance(value, dict):
+                continue
+            phases_out[key] = {
+                "migrationDays": _int_or_none(value.get("migrationDays")),
+                "contingencyDays": _int_or_none(value.get("contingencyDays")),
+                "urgency": value.get("urgency")
+                if value.get("urgency") in URGENCY_VALUES else None,
+            }
+    threat = timing.get("threatScenarioDate")
+    return {
+        "migrationDays": _int_or_none(timing.get("migrationDays")),
+        "contingencyDays": _int_or_none(timing.get("contingencyDays")),
+        "threatScenarioDate": threat if isinstance(threat, str)
+        and DATE_RE.match(threat) else None,
+        "phases": phases_out,
+    }
+
+
 def build_pact_block(programme: dict, findings: list[dict],
                      assets: list[dict]) -> dict:
     """The inventory['pact'] block. Pure function of (programme, findings,
@@ -509,6 +601,11 @@ def build_pact_block(programme: dict, findings: list[dict],
             "assets": unassigned_assets,
         },
         "dependencies": deps_out,
+        # Timing inputs (plan Phase C), normalised: global estimates,
+        # threat-scenario planning date, and per-phase overrides. The
+        # resolved required-start dates live on the roadmap phases.
+        "timing": _timing_echo(programme.get("timing"))
+        if programme.get("timing") is not None else None,
         # Per-asset attribution (only assets with at least one attributed
         # finding, in asset order) so emitters read it without recomputing
         # match rules.

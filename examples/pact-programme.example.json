@@ -4,6 +4,14 @@
   "title": "Example payment-platform PACT programme",
   "provenance": "fictional",
   "classification": "internal",
+  "timing": {
+    "migrationDays": 180,
+    "contingencyDays": 60,
+    "threatScenarioDate": "2030-06-30",
+    "phases": {
+      "3": { "migrationDays": 365 }
+    }
+  },
   "estates": [
     {
       "id": "estate-payments",

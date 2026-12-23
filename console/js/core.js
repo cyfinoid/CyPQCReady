@@ -39,35 +39,47 @@
     "@material": "Other cryptographic material",
   };
 
+  // Per-phase urgency defaults (mirror of engine.ROADMAP_URGENCY,
+  // plan Phase C). Quantum-threat dates are approved planning assumptions,
+  // not predictions.
+  CQR.ROADMAP_URGENCY = { 0: "low", 1: "critical", 2: "high", 3: "high",
+    4: "medium" };
+  CQR.ROADMAP_URGENCY_VALUES = ["critical", "high", "medium", "low"];
+
   CQR.ROADMAP = [
     {
       phase: 0,
       title: "Phase 0 — Discovery & inventory",
       deadline: "continuous",
+      deadlineDate: null,
       summary: "Maintain a complete crypto inventory (this scan, CBOM export, CI gate). Inventory is the prerequisite for every deadline below.",
     },
     {
       phase: 1,
       title: "Phase 1 — Critical cleanup (immediately)",
       deadline: "now; SHA-1 and 112-bit symmetric (TDEA) disallowed by 2030 (IR 8547)",
+      deadlineDate: null,
       summary: "Remove classically broken / deprecated primitives (MD5, SHA-1, DES/3DES, RC4, export suites, ECB mode, legacy TLS). These are broken regardless of quantum risk and block later PQ work.",
     },
     {
       phase: 2,
       title: "Phase 2 — Quantum-safe key establishment",
       deadline: "2030-12-31 for federal high-value assets (EO 14412 / OMB M-26-15); deprecation for everyone after 2030",
+      deadlineDate: "2030-12-31",
       summary: "Replace RSA/DH/ECDH key establishment with ML-KEM-768 (hybrid X25519MLKEM768 during transition). 'Harvest now, decrypt later' makes confidentiality the first deadline.",
     },
     {
       phase: 3,
       title: "Phase 3 — Quantum-safe signatures",
       deadline: "2031-12-31 for federal high-value assets; disallowed after 2035 (IR 8547)",
+      deadlineDate: "2031-12-31",
       summary: "Migrate RSA/ECDSA/EdDSA/DSA signatures to ML-DSA-65 (default), ML-DSA-87 or SLH-DSA (high assurance / long-lived). Plan PKI re-issuance chains now — they are the slowest path.",
     },
     {
       phase: 4,
       title: "Phase 4 — Symmetric hardening & decommission",
       deadline: "by 2035",
+      deadlineDate: "2035-12-31",
       summary: "Move long-lived confidentiality to AES-256 (category 5), keep SHA-384/512 for new designs, and decommission all classical public-key material before the 2035 disallowance.",
     },
   ];
@@ -637,9 +649,59 @@
     };
   };
 
-  Engine.prototype.buildRoadmap = function (findings) {
+  // Mirror of Python: datetime.date.fromisoformat(d) - timedelta(days=n).
+  // UTC arithmetic avoids DST/timezone drift; output is YYYY-MM-DD.
+  CQR.isoDateMinus = function (isoDate, days) {
+    var y = parseInt(isoDate.slice(0, 4), 10);
+    var m = parseInt(isoDate.slice(5, 7), 10);
+    var d = parseInt(isoDate.slice(8, 10), 10);
+    var dt = new Date(Date.UTC(y, m - 1, d) - days * 86400000);
+    return dt.getUTCFullYear() + "-" +
+      String(dt.getUTCMonth() + 1).padStart(2, "0") + "-" +
+      String(dt.getUTCDate()).padStart(2, "0");
+  };
+
+  Engine.prototype.buildRoadmap = function (findings, timing) {
     var self = this;
+    // Timing model (mirror of engine.build_roadmap, plan Phase C):
+    // required_start = deadlineDate − migrationDays − contingencyDays;
+    // "calculated" needs deadline + migration estimate; contingency
+    // defaults to 0 but is always echoed explicitly. Urgency is
+    // per-phase (CQR.ROADMAP_URGENCY), overridable via
+    // timing.phases[phase].urgency.
     return CQR.ROADMAP.map(function (ph) {
+      var deadlineDate = ph.deadlineDate || null;
+      var urgency = CQR.ROADMAP_URGENCY[ph.phase] || "medium";
+      var migration = null, contingency = 0;
+      if (timing) {
+        var gM = timing.migrationDays;
+        if (typeof gM === "number" && isFinite(gM) && gM % 1 === 0) {
+          migration = gM;
+        }
+        var gC = timing.contingencyDays;
+        if (typeof gC === "number" && isFinite(gC) && gC % 1 === 0) {
+          contingency = gC;
+        }
+        var phTiming = ((timing.phases || {})[String(ph.phase)]) || {};
+        var pM = phTiming.migrationDays;
+        if (typeof pM === "number" && isFinite(pM) && pM % 1 === 0) {
+          migration = pM;
+        }
+        var pC = phTiming.contingencyDays;
+        if (typeof pC === "number" && isFinite(pC) && pC % 1 === 0) {
+          contingency = pC;
+        }
+        if (CQR.ROADMAP_URGENCY_VALUES.indexOf(phTiming.urgency) !== -1) {
+          urgency = phTiming.urgency;
+        }
+      }
+      var requiredStart = null, resolution = "unresolved", timingEcho = null;
+      if (deadlineDate && migration !== null) {
+        requiredStart = CQR.isoDateMinus(deadlineDate,
+          migration + contingency);
+        resolution = "calculated";
+        timingEcho = { migrationDays: migration, contingencyDays: contingency };
+      }
       var actionsMap = {};
       findings.forEach(function (f) {
         if (f.phase !== ph.phase) return;
@@ -682,7 +744,12 @@
         phase: ph.phase,
         title: ph.title,
         deadline: ph.deadline,
+        deadlineDate: deadlineDate,
         summary: ph.summary,
+        urgency: urgency,
+        resolution: resolution,
+        requiredStart: requiredStart,
+        timing: timingEcho,
         actions: actions,
         moreActions: hidden > 0 ? hidden : 0,
       };
@@ -718,7 +785,8 @@
       readiness: readiness,
       assets: assets,
       findings: sorted,
-      roadmap: this.buildRoadmap(sorted),
+      roadmap: this.buildRoadmap(sorted,
+        (programme && programme.timing) || null),
       timeline: (this.registry && this.registry.ir8547Timeline) || [],
       vulndb: this.vulndb || { entries: [] },
       // PACT programme context (plan Phase B): mirror of engine.py.
@@ -1459,6 +1527,38 @@
     return d <= dim;
   };
 
+  // Mirror of pact._timing_echo: normalised timing inputs for the
+  // inventory pact block (defensive against unvalidated console drops).
+  CQR.pactTimingEcho = function (timing) {
+    if (!timing || typeof timing !== "object") return null;
+    function intOrNull(v) {
+      return (typeof v === "number" && isFinite(v) && v % 1 === 0) ? v
+        : null;
+    }
+    var phasesOut = {};
+    var phases = timing.phases;
+    if (phases && typeof phases === "object") {
+      Object.keys(phases).sort().forEach(function (key) {
+        var value = phases[key];
+        if (!value || typeof value !== "object") return;
+        phasesOut[key] = {
+          migrationDays: intOrNull(value.migrationDays),
+          contingencyDays: intOrNull(value.contingencyDays),
+          urgency: CQR.ROADMAP_URGENCY_VALUES.indexOf(value.urgency) !== -1
+            ? value.urgency : null,
+        };
+      });
+    }
+    var threat = timing.threatScenarioDate;
+    return {
+      migrationDays: intOrNull(timing.migrationDays),
+      contingencyDays: intOrNull(timing.contingencyDays),
+      threatScenarioDate: (typeof threat === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(threat)) ? threat : null,
+      phases: phasesOut,
+    };
+  };
+
   CQR.pactBuildBlock = function (programme, findings, assets) {
     var byFinding = CQR.pactAttributeFindings(programme, findings);
     var perAsset = CQR.pactAssetAttributions(programme, assets, byFinding);
@@ -1553,6 +1653,11 @@
         assets: unassignedAssets,
       },
       dependencies: depsOut,
+      // Timing inputs (plan Phase C), normalised — mirror of
+      // pact._timing_echo. Resolved required-starts live on the phases.
+      timing: (programme && programme.timing !== null &&
+        programme.timing !== undefined)
+        ? CQR.pactTimingEcho(programme.timing) : null,
       assets: assetsOut,
     };
   };
@@ -1793,6 +1898,22 @@
     if (inventory.pact && inventory.pact.programme) {
       targetProps.push({ name: "cypqcready:pact:dataset",
         value: inventory.pact.programme.datasetId });
+      // Dated roadmap state (mirror of emit_cdx._target_component).
+      var timingEntries = (inventory.roadmap || []).filter(function (ph) {
+        return !!ph.deadlineDate;
+      }).map(function (ph) {
+        return "p" + ph.phase + ":" + ph.resolution + ":" +
+          (ph.requiredStart || "-") + ":" + ph.urgency;
+      });
+      if (timingEntries.length) {
+        targetProps.push({ name: "cypqcready:pact:roadmapTiming",
+          value: timingEntries.join("; ") });
+      }
+      if (inventory.pact.timing &&
+          inventory.pact.timing.threatScenarioDate) {
+        targetProps.push({ name: "cypqcready:pact:threatScenarioDate",
+          value: inventory.pact.timing.threatScenarioDate });
+      }
     }
     var targetComp = {
       type: "application",
@@ -2708,6 +2829,19 @@
       L.push("### " + ph.title);
       L.push("");
       L.push("*Deadline: " + ph.deadline + "*");
+      // Required-start line (mirror of emit_report._phase_timing_line).
+      if (ph.deadlineDate) {
+        if (ph.resolution === "calculated") {
+          L.push("*Required start: " + ph.requiredStart +
+            " (urgency: " + ph.urgency + "; migration " +
+            ph.timing.migrationDays + "d + contingency " +
+            ph.timing.contingencyDays + "d)*");
+        } else {
+          L.push("*Required start: unresolved \u2014 add migration " +
+            "estimates to the programme file (deadline " +
+            ph.deadlineDate + ", urgency: " + ph.urgency + ")*");
+        }
+      }
       L.push("");
       L.push(ph.summary);
       L.push("");

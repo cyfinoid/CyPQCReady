@@ -252,6 +252,81 @@ tests).
 
 ---
 
+## 2026-12-23 — PACT dated roadmap: required-start timing model (plan Phase C)
+
+**Summary:** Implemented Phase C of `docs/pact-plan.md`: roadmap phases
+gain structured IR 8547 deadlines and, when the programme file declares
+`timing` inputs, computed required-start dates with per-phase urgency.
+Without estimates, phases stay explicitly `unresolved` — the PACT
+qualification that urgency, migration difficulty, required start and
+delivery order are distinct quantities is documented in
+`docs/readiness-methodology.md`.
+
+**How:**
+- `engine.py`: `ROADMAP` gains `deadlineDate` (null for phases 0/1 —
+  "continuous"/"now"; 2030-12-31 / 2031-12-31 / 2035-12-31 for 2/3/4) and
+  `ROADMAP_URGENCY` defaults {0: low, 1: critical, 2: high, 3: high,
+  4: medium}. `build_roadmap(findings, timing)` resolves per phase:
+  global timing values overridden by `timing.phases[phase]`; "calculated"
+  requires deadline + migration estimate (contingency defaults to 0 but
+  is echoed explicitly — never silently zero); `required_start =
+  deadline − migration − contingency` via `datetime.date` arithmetic.
+  `build_inventory` passes `programme["timing"]`.
+- `pact.py`: `timing` added to the schema — `TIMING_KEYS`/
+  `PHASE_TIMING_KEYS`/`VALID_PHASE_KEYS`, `_check_int` (bools rejected —
+  Python bool is an int subclass, JS would reject too), `_check_timing`
+  (unknown keys, phase keys "0"…"4", urgency enum, real-calendar threat
+  date), `_timing_echo` normalisation for the `pact.timing` block
+  (defensive against unvalidated console drops).
+- `console/js/core.js`: full mirrors — `CQR.ROADMAP_URGENCY(_VALUES)`,
+  `deadlineDate` on `CQR.ROADMAP`, `buildRoadmap(findings, timing)` with
+  integer checks (`typeof number && isFinite && % 1 === 0`), new
+  `CQR.isoDateMinus` (UTC arithmetic mirroring `date − timedelta`),
+  `CQR.pactTimingEcho`, `pact.timing` in the pact block,
+  `buildInventory` passes `programme.timing`, report timing lines,
+  CBOM `cypqcready:pact:roadmapTiming`
+  (`p{phase}:{resolution}:{start|-}:{urgency}` joined "; ") and
+  `cypqcready:pact:threatScenarioDate` target properties.
+- `emit_report.py` / `emit_cdx.py`: `_phase_timing_line` per phase
+  (only phases with a structured deadline carry the line), target props.
+- `console/js/app.js` + `css`: roadmap phase display gains the
+  required-start line (`phase-timing` style).
+- `examples/pact-programme.example.json`: `timing` block (180/60 global,
+  threat 2030-06-30, phase 3 migration 365) → p2 2030-05-05, p3
+  2030-11-01, p4 2035-05-05, all calculated.
+- Docs: `docs/readiness-methodology.md` timing section (distinct
+  quantities, explicit unresolved, threat dates as planning assumptions);
+  `docs/pact-companion.md` timing format + output description.
+- Tests: `test_pact.py` 40 → 54 (defaults without programme, calculated
+  values incl. per-phase override and explicit zero contingency,
+  unresolved-when-missing, urgency override, timing echo, no-timing-key,
+  timing validation incl. bool-as-int/float/bad-phase-key/bad-urgency/
+  bad-date; CLI report timing lines for both programme and programme-less
+  runs incl. exact unresolved-line count; CBOM roadmapTiming/
+  threatScenarioDate values). `test_golden.py` sync guard now also
+  covers `pact-map.json`. e2e: demo roadmap asserts the explicit
+  unresolved line; programme parity test asserts the calculated line and
+  the roadmapTiming property.
+
+**Scope decision:** the plan mentioned CLI flags as an alternative timing
+input; timing is implemented programme-file only (planning assumptions
+belong in the reviewed programme file, and the console gets it for free
+via programme drops). Noted here rather than silently dropped.
+
+**Commands run:** `PYTHONPATH=cli python3 -m pytest cli/tests -q`;
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q`; JS↔Python
+parity script (inventory/CDX/report) before tests; aidc-scan.
+
+**Verification:** parity green with timing inputs (JS and Python compute
+identical required-start dates and echoes); golden tests unaffected
+(counts-based); pre-completion checklist self-review — intent statements
+in CHANGELOG/methodology match the diff (explicit-unresolved behaviour is
+asserted by tests, "never silently zero" is asserted via the echoed
+contingency value).
+
+---
+
+
 
 ## 2026-12-22 — ci: every push was red — `build` namespace-shadowing in TestDistribution
 

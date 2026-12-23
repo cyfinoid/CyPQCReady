@@ -345,6 +345,12 @@ input[type="number"] {
 .action-files { font-size: 12.5px; color: var(--dim); margin-top: 3px; }
 .action-repl { font-size: 13px; margin-top: 4px; color: var(--accent); }
 .phase p { margin: 8px 0; }
+.phase-timing {
+  font-size: 13px;
+  color: var(--warn);
+  margin-top: 6px;
+}
+.phase-timing.dim { color: var(--dim); }
 
 /* outputs */
 .outputs-buttons { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }

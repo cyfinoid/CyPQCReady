@@ -32,7 +32,7 @@ class TestGeneratedArtifactsInSync(unittest.TestCase):
 
     def test_cli_package_data_matches_source(self):
         for name in ("registry.json", "rules.json", "certin-map.json",
-                     "vulndb.json"):
+                     "vulndb.json", "pact-map.json"):
             src = (REPO / "data" / name).read_text(encoding="utf-8")
             copy = (REPO / "cli" / "cypqcready" / "data" / name).read_text(
                 encoding="utf-8")

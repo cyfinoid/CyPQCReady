@@ -541,6 +541,15 @@
       return '<div class="phase phase-' + phaseNo + '">' +
         '<div class="phase-head"><h3>' + esc(ph.title) + "</h3>" +
         '<span class="deadline">⏱ ' + esc(ph.deadline) + "</span></div>" +
+        (ph.deadlineDate ? (ph.resolution === "calculated"
+          ? '<div class="phase-timing">⏱ required start: <strong>' +
+            esc(ph.requiredStart) + "</strong> (urgency: " + esc(ph.urgency) +
+            "; migration " + ph.timing.migrationDays + "d + contingency " +
+            ph.timing.contingencyDays + "d)</div>"
+          : '<div class="phase-timing dim">⏱ required start: unresolved ' +
+            "\u2014 add migration estimates to the programme file " +
+            "(deadline " + esc(ph.deadlineDate) + ", urgency: " +
+            esc(ph.urgency) + ")</div>") : "") +
         "<p>" + esc(ph.summary) + "</p>" +
         (actions || '<p class="dim">No action items from this scan.</p>') +
         (ph.moreActions ? '<p class="dim">…and ' + esc(String(ph.moreActions)) +

@@ -7,6 +7,7 @@ identical inventories for the same corpus and timestamp.
 
 from __future__ import annotations
 
+import datetime as _dt
 import os
 import re
 from pathlib import Path
@@ -44,11 +45,23 @@ PSEUDO_ASSET_NAMES = {
     "@material": "Other cryptographic material",
 }
 
+# Per-phase urgency defaults (plan Phase C): urgency derives from the
+# phase's protection role, overridable per phase via programme timing.
+# Quantum-threat dates are approved planning assumptions, not predictions.
+ROADMAP_URGENCY = {
+    0: "low",
+    1: "critical",
+    2: "high",
+    3: "high",
+    4: "medium",
+}
+
 ROADMAP = [
     {
         "phase": 0,
         "title": "Phase 0 — Discovery & inventory",
         "deadline": "continuous",
+        "deadlineDate": None,
         "summary": (
             "Maintain a complete crypto inventory (this scan, CBOM export, "
             "CI gate). Inventory is the prerequisite for every deadline below."
@@ -58,6 +71,7 @@ ROADMAP = [
         "phase": 1,
         "title": "Phase 1 — Critical cleanup (immediately)",
         "deadline": "now; SHA-1 and 112-bit symmetric (TDEA) disallowed by 2030 (IR 8547)",
+        "deadlineDate": None,
         "summary": (
             "Remove classically broken / deprecated primitives (MD5, SHA-1, "
             "DES/3DES, RC4, export suites, ECB mode, legacy TLS). These are "
@@ -68,6 +82,7 @@ ROADMAP = [
         "phase": 2,
         "title": "Phase 2 — Quantum-safe key establishment",
         "deadline": "2030-12-31 for federal high-value assets (EO 14412 / OMB M-26-15); deprecation for everyone after 2030",
+        "deadlineDate": "2030-12-31",
         "summary": (
             "Replace RSA/DH/ECDH key establishment with ML-KEM-768 (hybrid "
             "X25519MLKEM768 during transition). 'Harvest now, decrypt later' "
@@ -78,6 +93,7 @@ ROADMAP = [
         "phase": 3,
         "title": "Phase 3 — Quantum-safe signatures",
         "deadline": "2031-12-31 for federal high-value assets; disallowed after 2035 (IR 8547)",
+        "deadlineDate": "2031-12-31",
         "summary": (
             "Migrate RSA/ECDSA/EdDSA/DSA signatures to ML-DSA-65 (default), "
             "ML-DSA-87 or SLH-DSA (high assurance / long-lived). Plan PKI "
@@ -88,6 +104,7 @@ ROADMAP = [
         "phase": 4,
         "title": "Phase 4 — Symmetric hardening & decommission",
         "deadline": "by 2035",
+        "deadlineDate": "2035-12-31",
         "summary": (
             "Move long-lived confidentiality to AES-256 (category 5), keep "
             "SHA-384/512 for new designs, and decommission all classical "
@@ -606,9 +623,51 @@ class Engine:
             "assetsCount": len(class_counts),
         }
 
-    def build_roadmap(self, findings: list[dict]) -> list[dict]:
+    def build_roadmap(self, findings: list[dict],
+                      timing: dict | None = None) -> list[dict]:
+        # Timing model (plan Phase C): required_start = deadlineDate
+        # − migrationDays − contingencyDays. "calculated" requires both a
+        # deadline and a migration estimate; contingency defaults to 0 but
+        # is always shown explicitly — estimates are never silently zero.
+        # Urgency is per-phase (ROADMAP_URGENCY), overridable via
+        # timing.phases[phase].urgency. Quantum-threat dates stay
+        # documented planning assumptions (timing.threatScenarioDate).
         phases = []
         for ph in ROADMAP:
+            deadline_date = ph.get("deadlineDate")
+            urgency = ROADMAP_URGENCY.get(ph["phase"], "medium")
+            migration = None
+            contingency = 0
+            if timing:
+                g_migration = timing.get("migrationDays")
+                if isinstance(g_migration, int) and \
+                        not isinstance(g_migration, bool):
+                    migration = g_migration
+                g_cont = timing.get("contingencyDays")
+                if isinstance(g_cont, int) and not isinstance(g_cont, bool):
+                    contingency = g_cont
+                ph_timing = (timing.get("phases") or {}).get(
+                    str(ph["phase"])) or {}
+                p_migration = ph_timing.get("migrationDays")
+                if isinstance(p_migration, int) and \
+                        not isinstance(p_migration, bool):
+                    migration = p_migration
+                p_cont = ph_timing.get("contingencyDays")
+                if isinstance(p_cont, int) and not isinstance(p_cont, bool):
+                    contingency = p_cont
+                if ph_timing.get("urgency") in _pact.URGENCY_VALUES:
+                    urgency = ph_timing["urgency"]
+            if deadline_date and migration is not None:
+                start = (_dt.date.fromisoformat(deadline_date)
+                         - _dt.timedelta(days=migration + contingency))
+                required_start = start.isoformat()
+                resolution = "calculated"
+                timing_echo = {"migrationDays": migration,
+                               "contingencyDays": contingency}
+            else:
+                required_start = None
+                resolution = "unresolved"
+                timing_echo = None
             actions_map: dict[str, dict] = {}
             for f in findings:
                 if f["phase"] != ph["phase"]:
@@ -641,7 +700,12 @@ class Engine:
                 "phase": ph["phase"],
                 "title": ph["title"],
                 "deadline": ph["deadline"],
+                "deadlineDate": deadline_date,
                 "summary": ph["summary"],
+                "urgency": urgency,
+                "resolution": resolution,
+                "requiredStart": required_start,
+                "timing": timing_echo,
                 "actions": actions,
                 "moreActions": hidden if hidden > 0 else 0,
             })
@@ -676,7 +740,8 @@ class Engine:
             "readiness": readiness,
             "assets": assets,
             "findings": findings,
-            "roadmap": self.build_roadmap(findings),
+            "roadmap": self.build_roadmap(
+                findings, programme.get("timing") if programme else None),
             "timeline": self.registry.get("ir8547Timeline", []),
             "vulndb": self.vulndb,
             # PACT programme context (docs/pact-plan.md Phase B): summary

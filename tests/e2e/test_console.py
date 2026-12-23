@@ -123,6 +123,9 @@ class TestConsoleDemo:
         page.click('.tabbar button[data-tab="roadmap"]')
         phases = page.eval_on_selector_all("#roadmap .phase", "els => els.length")
         assert phases == 5
+        # roadmap timing (plan Phase C): dated phases stay explicitly
+        # unresolved without a programme
+        assert "required start: unresolved" in page.text_content("#roadmap")
 
     def test_validate_emitted_cbom(self, page):
         page.goto(_uri("index.html"))
@@ -464,8 +467,11 @@ class TestDeepParity:
                    for p in py["cdx17"]["components"][0]["properties"])
         assert any(p["name"] == "cypqcready:pact:dataset"
                    for p in py["cdx17"]["metadata"]["component"]["properties"])
+        assert any(p["name"] == "cypqcready:pact:roadmapTiming"
+                   for p in py["cdx17"]["metadata"]["component"]["properties"])
         assert "## PACT programme context" in py["report"]
         assert "| +15d |" in py["report"]
+        assert "*Required start: 2030-05-05" in py["report"]
 
 
 class TestGithubLoader:

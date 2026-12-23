@@ -307,6 +307,21 @@ def _target_component(inventory: dict) -> dict:
     if pact_block.get("programme"):
         props.append({"name": "cypqcready:pact:dataset",
                       "value": pact_block["programme"]["datasetId"]})
+        # Dated roadmap state (plan Phase C): one entry per phase with a
+        # structured deadline; unresolved stays explicit.
+        entries = []
+        for ph in inventory.get("roadmap") or []:
+            if not ph.get("deadlineDate"):
+                continue
+            entries.append(f"p{ph['phase']}:{ph['resolution']}:"
+                           f"{ph['requiredStart'] or '-'}:{ph['urgency']}")
+        if entries:
+            props.append({"name": "cypqcready:pact:roadmapTiming",
+                          "value": "; ".join(entries)})
+        threat = (pact_block.get("timing") or {}).get("threatScenarioDate")
+        if threat:
+            props.append({"name": "cypqcready:pact:threatScenarioDate",
+                          "value": threat})
     comp = {
         "type": "application",
         "bom-ref": "cqr:target",

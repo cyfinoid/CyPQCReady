@@ -33,6 +33,14 @@ exposure plus the dependency dates that drive timing.
   "title": "Example payment-platform PACT programme",  // required
   "provenance": "fictional",                 // optional: fictional|operational (default operational)
   "classification": "internal",              // optional string
+  "timing": {                                // optional: dated-roadmap inputs (plan Phase C)
+    "migrationDays": 180,                    // estimate per phase (global default)
+    "contingencyDays": 60,                   // separate allowance (0 when unset, shown explicitly)
+    "threatScenarioDate": "2030-06-30",      // documented planning assumption, not a prediction
+    "phases": {
+      "3": { "migrationDays": 365 }          // per-phase overrides: migrationDays / contingencyDays / urgency
+    }
+  },
 
   "estates": [                               // who owns a group of crypto uses
     { "id": "estate-payments", "title": "Payment-connection estate",
@@ -89,6 +97,11 @@ with it produces real attribution.
 - **Globs**: `**` spans path segments, `*` stays within one segment, `?`
   is one character; matching is case-sensitive. Patterns match the scan's
   corpus-relative paths (`app/payments.py`).
+- **Timing inputs** (optional): `migrationDays` ≥ 1, `contingencyDays` ≥ 0,
+  `threatScenarioDate` a real calendar date; `phases` keyed `"0"…"4"` with
+  the same fields plus `urgency` (`critical|high|medium|low`). The roadmap
+  computes `required_start = deadline − migration − contingency` per dated
+  phase; without an estimate the phase stays explicitly `unresolved`.
 - Unknown keys are rejected (fail fast, no silent drift), matching the
   `cypqcready.json` config behaviour.
 - Paths match against **what a finding satisfies**: when a use constrains
@@ -125,12 +138,17 @@ programme (broken JSON, dangling refs, bad dates) aborts the scan.
 - **Inventory JSON** gains a `pact` block: the programme summary, per-estate
   finding/asset counts with severity breakdowns, per-use counts, the
   unassigned remainder, dependencies with `forecastLagDays` (forecast minus
-  required-by), and per-asset attribution.
+  required-by), per-asset attribution, and the normalised `timing` inputs.
 - **Markdown report** gains a *PACT programme context* section: estate
-  table and the dependency table with the three dates kept separate.
+  table and the dependency table with the three dates kept separate. Each
+  dated roadmap phase gains a *Required start* line — computed
+  (`deadline − migration − contingency`) when estimates exist, explicitly
+  `unresolved` otherwise.
 - **CycloneDX CBOM** gains `cypqcready:pact:estate` / `cypqcready:pact:use`
   / `cypqcready:pact:outcomes` properties on attributed crypto-asset
-  components and `cypqcready:pact:dataset` on the target component.
+  components, and `cypqcready:pact:dataset` /
+  `cypqcready:pact:roadmapTiming` / `cypqcready:pact:threatScenarioDate`
+  on the target component.
 - The **web console** renders the same sections byte-identically when a
   `pact-programme.json` is dropped together with source files (or
   understands the example corpus + example programme). Note: files picked

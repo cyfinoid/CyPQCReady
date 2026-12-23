@@ -205,6 +205,22 @@ def _pact_programme_section(inventory: dict) -> list[str]:
     return lines
 
 
+def _phase_timing_line(ph: dict) -> str:
+    """Required-start line for a roadmap phase (plan Phase C). Only phases
+    with a structured deadline carry timing; unresolved stays explicit."""
+    if not ph.get("deadlineDate"):
+        return ""
+    if ph.get("resolution") == "calculated":
+        t = ph["timing"]
+        return (f"*Required start: {ph['requiredStart']} "
+                f"(urgency: {ph['urgency']}; "
+                f"migration {t['migrationDays']}d + contingency "
+                f"{t['contingencyDays']}d)*")
+    return (f"*Required start: unresolved — add migration estimates to "
+            f"the programme file (deadline {ph['deadlineDate']}, "
+            f"urgency: {ph['urgency']})*")
+
+
 def emit(inventory: dict) -> str:
     r = inventory["readiness"]
     lines: list[str] = []
@@ -250,6 +266,9 @@ def emit(inventory: dict) -> str:
         lines.append(f"### {ph['title']}")
         lines.append("")
         lines.append(f"*Deadline: {ph['deadline']}*")
+        timing_line = _phase_timing_line(ph)
+        if timing_line:
+            lines.append(timing_line)
         lines.append("")
         lines.append(ph["summary"])
         lines.append("")

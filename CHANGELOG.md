@@ -53,6 +53,21 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   coverage, defined feature tokens); `NOTICE.md` records the
   referenced-not-redistributed licensing position.
 
+- **PACT dated roadmap (plan Phase C).** Roadmap phases carry structured
+  IR 8547 deadlines and, when the programme file declares `timing`
+  (global or per-phase `migrationDays`/`contingencyDays`/`urgency`, plus
+  a `threatScenarioDate` planning assumption), a computed required-start
+  date: `deadline − migration − contingency`. Without estimates the phase
+  stays explicitly `unresolved` — never silently zero; contingency always
+  echoes explicitly in the computed line. Urgency is per-phase
+  (defaults from the phase's protection role, overridable). Surfaced as
+  report timing lines, the CBOM's `cypqcready:pact:roadmapTiming` /
+  `cypqcready:pact:threatScenarioDate` target properties, the inventory's
+  normalised `pact.timing` echo, and the console roadmap. Methodology
+  documented (urgency ≠ migration difficulty ≠ required start ≠ delivery
+  order). Byte-parity extended (e2e programme parity covers the timing
+  path); example programme now exercises the full timing format.
+
 ### Changed
 
 - **Console UI simplified to a one-page layout** (sbomplay-style): the
