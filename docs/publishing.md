@@ -43,10 +43,11 @@ workflow filename is the same for both: `release-pypi.yml`.
 # 1. bump the version in cli/pyproject.toml (keep cli/README.md in sync if needed)
 # 2. commit the bump (maintainers run this themselves)
 git add cli/pyproject.toml
-git commit -m "chore(release): cypqcready <version>"
+git commit -S -m "chore(release): cypqcready <version>"
 
 # 3. tag and push the tag — this triggers release-pypi.yml
-git tag -a "v<version>" -m "cypqcready <version>"
+#    (-s: signed tag; the project signs every release tag)
+git tag -s "v<version>" -m "cypqcready <version>"
 git push origin "v<version>"
 ```
 

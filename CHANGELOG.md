@@ -10,6 +10,8 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-23
+
 ### Added
 
 - **Plausible analytics on the hosted deployment only.** The GitHub
@@ -25,7 +27,7 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Fixed
 
-- **TestPyPI release verification: fix `uv` index flag.** The uv
+- **Release pipeline: two CI fixes for the 0.2.1 release.** The uv
   post-publish smoke test passed `--extra-index` to `uv tool install`,
   which uv does not accept (its flag is `--extra-index-url`; the uv-native
   `--index` already resolves *in addition to* the default PyPI index).
@@ -34,6 +36,12 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   even though the publish itself and the pip verification had passed. The uv step now uses only
   `--index https://test.pypi.org/simple/` + `unsafe-best-match`, with the
   default index (PyPI) consulted alongside TestPyPI as intended.
+  Separately, dispatch-mode dry runs whose version input differs from
+  the committed version (e.g. `0.2.0.dev1`) failed the version-sync
+  tests because the dispatch rewrite left the generated console bundle
+  stale; the dispatch step now regenerates the artifacts
+  (`scripts/sync_data.py`) after the rewrite, with a staleness check and
+  a bundle-version guard.
 
 ## [0.2.0] — 2026-12-23
 
