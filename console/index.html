@@ -4,6 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CyPQCReady — Post-Quantum Readiness Console</title>
+  <script>
+    // Theme init before first paint (sbomplay's data-theme approach).
+    // No CDN, no storage of scan data — just the light/dark choice.
+    try {
+      document.documentElement.setAttribute("data-theme",
+        localStorage.getItem("cqr-theme") === "dark" ? "dark" : "light");
+    } catch (e) {
+      /* storage unavailable: light theme default applies */
+    }
+  </script>
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="favicon.svg">
 </head>
@@ -23,6 +33,8 @@
       <button data-tab="findings">Findings</button>
       <button data-tab="roadmap">Roadmap</button>
       <button data-tab="outputs">Export</button>
+      <button id="theme-toggle" type="button" title="Toggle light/dark theme"
+        aria-label="Toggle theme">🌙 Dark</button>
     </nav>
   </header>
 

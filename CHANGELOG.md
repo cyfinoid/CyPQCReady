@@ -123,7 +123,25 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ### Changed
 
+- **Console restyled with sbomplay's design system** (hand-rolled CSS —
+  no framework, no npm, offline-safe): adopted the cyfinoid/sbomplay
+  palette as theme variables (light default `#fafafa/#ffffff/#f5f5f5`
+  with dark `#121212/#1e1e1e/#2a2a2a` via `[data-theme]`), severity
+  tokens (critical red `#d63c53`, high dirty-yellow `#b6a189`, medium
+  yellow `#fdcb52`, low green), borderless soft-shadow cards, rounded
+  table wrappers with tertiary header fills, solid 12px-radius
+  classification/severity badges, green primary buttons with hover
+  lift, 2px-border form controls with green focus rings, left-border
+  accent roadmap phases, and sbomplay's bold+underline active-nav
+  treatment. Sen font used when installed locally, system stack
+  otherwise (no Google-Fonts import — the console stays fully offline
+  from `file://`). New light/dark toggle in the nav (inline pre-paint
+  init, `localStorage` persistence wrapped in try/catch, theme-only
+  storage). All element IDs, classes used by the engines and e2e
+  selectors preserved; screenshot regenerated.
+
 - **Console UI simplified to a one-page layout** (sbomplay-style): the
+
   five display-toggled tabs became always-rendered sections reached by a
   pill anchor-nav; the loader card lost its three paragraphs of token
   prose (one line now) and pairs the GitHub input with a compact

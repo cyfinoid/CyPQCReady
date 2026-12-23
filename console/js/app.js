@@ -632,9 +632,32 @@
   function wire() {
     engine = CQR.boot().engine;
 
-    $$(".tabbar button").forEach(function (b) {
+    $$(".tabbar button[data-tab]").forEach(function (b) {
       b.addEventListener("click", function () { showTab(b.dataset.tab); });
     });
+
+    // Light/dark theme toggle (sbomplay's data-theme approach). Choice
+    // persists in localStorage; scan data is never stored.
+    var themeBtn = $("#theme-toggle");
+    if (themeBtn) {
+      var setThemeLabel = function () {
+        var dark = document.documentElement.getAttribute("data-theme") ===
+          "dark";
+        themeBtn.textContent = dark ? "☀️ Light" : "🌙 Dark";
+      };
+      setThemeLabel();
+      themeBtn.addEventListener("click", function () {
+        var next = document.documentElement.getAttribute("data-theme") ===
+          "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        try {
+          localStorage.setItem("cqr-theme", next);
+        } catch (e) {
+          /* private mode: theme just won't persist */
+        }
+        setThemeLabel();
+      });
+    }
 
     // (both input paths stay visible — no hidden panes, no source tabs)
 

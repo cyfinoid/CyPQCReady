@@ -527,6 +527,65 @@ the schema reasons; parity held for both programme paths.
 
 ---
 
+## 2026-12-23 — console: sbomplay design system adopted (no framework, no npm)
+
+**Summary:** User request: crisp/clear/concise UI, adopt sbomplay's CSS
+and element styling, no CSS design frameworks, no npm. Rewrote
+`console/css/style.css` as a hand-rolled implementation of sbomplay's
+design system (studied from cyfinoid/sbomplay `css/style.css` +
+`css/themes.css`), added a light/dark theme toggle, and preserved every
+ID/class the engines and e2e suite rely on.
+
+**Adopted from sbomplay:**
+- Palette as custom properties: light `#fafafa/#ffffff/#f5f5f5` +
+  `#1e1e1e` text (default), dark `#121212/#1e1e1e/#2a2a2a` + green
+  `#50c878` text via `[data-theme="dark"]`; brand colors red `#d63c53`,
+  blue `#466fe0`, yellow `#fdcb52`, green `#50c878`/`#7fd1b9`,
+  dirty-yellow `#b6a189`; soft backgrounds (`--bg-success` etc.).
+- Severity tokens: critical=red, high=dirty-yellow, medium=yellow,
+  low=green — applied to bars, badges and the roadmap accents.
+- Element treatment: borderless cards with soft shadows and 0.5rem
+  radii; hover-lift buttons (`translateY(-1px)` + shadow) with
+  btn-primary = solid green/black text; 2px-border form controls with
+  green focus rings; rounded table wrappers with tertiary header fills
+  and 2px header borders; solid 12px-radius badges (chips/severity);
+  banners as left-accent alerts; roadmap phases with per-phase
+  left-border colors; bold+underline active nav links; thin theme-aware
+  scrollbars; responsive + iOS fixes.
+- Theme system: `[data-theme]` + pre-paint inline init + nav toggle
+  button persisting only the theme choice in localStorage (scan data is
+  never stored).
+
+**Deliberately not copied:** Bootstrap/Font Awesome/Sen CDN imports —
+the console must stay offline-capable from `file://` and the user
+forbade frameworks; `Sen` is used only when installed locally, falling
+back to the system stack. No npm anywhere (no manifests, no build step).
+
+**Bugs caught during the change:** (1) nav wiring used a bare
+`.tabbar button` selector, so the new toggle button (no `data-tab`)
+would call `showTab(undefined)` and strip nav active states — scoped to
+`button[data-tab]`; (2) inline theme init could throw where storage is
+disabled and the e2e fixture fails on any page error — wrapped in
+try/catch (light default applies).
+
+**Files:** `console/css/style.css` (rewritten), `console/index.html`
+(theme init + toggle button), `console/js/app.js` (scoped nav wiring +
+toggle handler), `docs/screenshot.png` (regenerated, light theme).
+
+**Commands run:** `PYTHONPATH=cli python3 -m pytest cli/tests -q` → 310
+passed; `PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q` →
+21 passed; Playwright visual checks (both themes: overview, inventory
+table, roadmap; toggle + reload persistence; zero page errors);
+`aidc-scan`.
+
+**Verification:** parity suite unaffected (CSS/UI-only change — no
+engine code touched); all engine-built class names preserved; diff
+self-reviewed against the checklist (intent statements in CHANGELOG
+match the diff; no behavior change beyond theming).
+
+---
+
+
 
 
 
