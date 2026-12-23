@@ -14,6 +14,29 @@
       /* storage unavailable: light theme default applies */
     }
   </script>
+  <!-- Privacy-friendly analytics by Plausible — HOSTED DEPLOYMENT ONLY.
+       The loader is injected at runtime and gated on the project's GitHub
+       Pages host: local file:// / localhost / forks never contact
+       plausible.io. The console-smoke audit in ci.yml enforces the gate
+       (no absolute src/href attributes; loader must stay host-gated). -->
+  <script>
+    function cqrIsHostedDeployment(host) {
+      return host === "cyfinoid.github.io";
+    }
+    if (cqrIsHostedDeployment(location.hostname)) {
+      window.plausible = window.plausible || function () {
+        (plausible.q = plausible.q || []).push(arguments);
+      };
+      plausible.init = plausible.init || function (i) {
+        plausible.o = i || {};
+      };
+      var s = document.createElement("script");
+      s.async = true;
+      s.src = "https://plausible.io/js/pa-rJ1NB_mV1d6Hj_X7skDxw.js";
+      document.head.appendChild(s);
+      plausible.init();
+    }
+  </script>
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="favicon.svg">
 </head>

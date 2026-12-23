@@ -64,13 +64,23 @@ jobs:
           # every script/link/resource reference in the console must be
           # relative — the console still loads and scans local files with
           # zero network. Outbound calls are allowed ONLY in js/github.js
-          # and only run when the user points at a GitHub repository.
+          # (user-initiated GitHub scans) and in the host-gated Plausible
+          # analytics loader, which runs exclusively on the project's
+          # GitHub Pages deployment (cyfinoid.github.io) — local file://,
+          # localhost and forks never contact plausible.io. The loader
+          # builds its <script> element at runtime, so no absolute
+          # src/href attribute may appear in the console sources.
           ! grep -E '(src|href)="https?://' console/index.html
           ! grep -rE "url\(\s*['\"]?https?://" console/css/ console/index.html
           ! grep -rE "fetch\(|XMLHttpRequest|import\(" \
               console/js/app.js console/js/core.js \
               console/js/data.js console/js/demo-data.js
           grep -q "api.github.com" console/js/github.js
+          # analytics guard-rails: the Plausible loader must stay
+          # host-gated (cqrIsHostedDeployment) and runtime-injected
+          grep -q "function cqrIsHostedDeployment" console/index.html
+          grep -q "plausible.io/js/" console/index.html
+          grep -qE 'createElement\("script"\)' console/index.html
           test -f console/js/data.js
           test -f console/js/demo-data.js
           python3 scripts/sync_data.py --check

@@ -10,6 +10,19 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
 
 ## [Unreleased]
 
+### Added
+
+- **Plausible analytics on the hosted deployment only.** The GitHub
+  Pages version of the console now counts anonymous, cookieless page
+  views via Plausible. The loader is injected at runtime and gated on
+  the project's Pages host (`cqrIsHostedDeployment` — exact
+  `cyfinoid.github.io` match): local `file://`/localhost usage, fork
+  deployments and the CLI never contact plausible.io. The
+  `console-smoke` CI audit was extended to enforce the gate (no
+  absolute `src`/`href` attributes may appear; the loader must stay
+  runtime-injected and host-gated), and an e2e test covers the gate's
+  truth table including suffix-spoofed hostnames.
+
 ## [0.2.0] — 2026-12-23
 
 ### Added

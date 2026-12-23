@@ -451,6 +451,55 @@ assumed; intent statements in CHANGELOG/companion match the diff.
 
 ---
 
+## 2026-12-23 — console: Plausible analytics on the hosted deployment only
+
+**Summary:** User request: add the provided Plausible analytics snippet
+to the head of the page *for the web hosted version*. Implemented as a
+runtime-injected, host-gated loader rather than a static tag, because
+(a) the console's core privacy promise is that local `file://` /
+localhost usage makes zero network calls, and (b) the `console-smoke`
+CI audit prohibits any absolute `src`/`href` attribute in
+`console/index.html` — a pasted `<script async src="https://…">` would
+fail both.
+
+**How:**
+- `console/index.html` head: `cqrIsHostedDeployment(host)` — exact
+  `cyfinoid.github.io` equality (forks on other `*.github.io` accounts,
+  localhost, and `file://` all fail; suffix-spoofed hostnames fail an
+  equality gate). When gated in: defines the Plausible queue + `init`
+  exactly as in the user's snippet, builds the `<script async>` element
+  at runtime (`createElement`, no static attribute), appends to head,
+  calls `plausible.init()`. Script URL: the user's
+  `plausible.io/js/pa-rJ1NB_mV1d6Hj_X7skDxw.js`.
+- `.github/workflows/ci.yml` console-smoke: comment documents the single
+  analytics exception; three guard greps added (gate function present,
+  plausible loader URL present, runtime `createElement("script")`
+  injection present) alongside the existing absolute-src prohibition —
+  a future static tag or ungated loader fails CI.
+- `tests/e2e/test_console.py::TestAnalyticsGate`: on a `file://` load no
+  `script[src*="plausible.io"]` exists, and the gate's truth table is
+  asserted (Pages host true; localhost / empty / other-account
+  github.io / suffix-spoofed host false).
+- `README.md`: the Web Console bullet now states the hosted deployment
+  counts anonymous cookieless page views while local use and the CLI
+  make no analytics calls.
+
+**Constraints honored:** no design framework, no npm, offline
+`file://` behavior unchanged (the loader is never injected outside the
+Pages host); engines untouched → byte-parity unaffected.
+
+**Commands run:** console-smoke greps replayed locally (all four OK);
+`PYTHONPATH=cli python3 -m pytest cli/tests -q` → 311 passed;
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q` → 22
+passed; aidc-scan clean.
+
+**Verification:** the offline contract is asserted by a test, not
+assumed (absence of the analytics element on `file://`); the gate is
+plain equality, so host spoofing via suffixes cannot pass.
+
+---
+
+
 ## 2026-12-23 — release: v0.2.0 (version single-source-of-truth + bump)
 
 **Summary:** Prepared the v0.2.0 release. Two release-engineering fixes

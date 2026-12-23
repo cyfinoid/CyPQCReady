@@ -803,3 +803,28 @@ class TestExports:
         out.parent.mkdir(exist_ok=True)
         page.screenshot(path=str(out), full_page=False)
         assert out.exists() and out.stat().st_size > 10000
+
+
+class TestAnalyticsGate:
+    """Plausible analytics is host-gated: it must load ONLY on the
+    project's GitHub Pages deployment (cyfinoid.github.io). Local
+    file:// / localhost / fork deployments never contact plausible.io —
+    that is the console's core privacy promise, enforced by the
+    console-smoke audit in ci.yml and guarded here."""
+
+    def test_no_analytics_script_on_local_file(self, page):
+        page.goto(_uri("index.html"))
+        # the gate decided against injection on file://
+        assert page.eval_on_selector_all(
+            'script[src*="plausible.io"]', "els => els.length") == 0
+        # the gate function itself exists and answers the truth table
+        assert page.evaluate(
+            "cqrIsHostedDeployment('cyfinoid.github.io')") is True
+        assert page.evaluate("cqrIsHostedDeployment('localhost')") is False
+        assert page.evaluate("cqrIsHostedDeployment('')") is False  # file://
+        assert page.evaluate(
+            "cqrIsHostedDeployment('someone-else.github.io')") is False
+        # suffix spoofing must not pass an equality gate
+        assert page.evaluate(
+            "cqrIsHostedDeployment('cyfinoid.github.io.evil.example')") \
+            is False
