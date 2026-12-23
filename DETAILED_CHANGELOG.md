@@ -9,6 +9,68 @@ below; drop sections that genuinely don't apply.
 
 ---
 
+## 2026-12-23 — release-pypi: fix uv index flag in TestPyPI post-publish verification
+
+**Summary:** The `Verify installation from TestPyPI` step of
+`.github/workflows/release-pypi.yml` failed on every `workflow_dispatch`
+dry run even though the OIDC publish and the pip smoke test had both
+succeeded. The uv pass passed `--extra-index https://pypi.org/simple/` to
+`uv tool install`; uv has no such flag, so the command died with
+`error: unexpected argument '--extra-index' found` before any network
+activity, the `install_with_retries` helper retried it 5× (15 s apart,
+~1 min; mislabelled as "index may still be propagating"), and the job
+went red. The uv step now
+runs `uv tool install --index https://test.pypi.org/simple/
+--index-strategy unsafe-best-match cypqcready==$EXPECTED` — one index flag,
+because uv's `--index` adds an index *in addition to* the default index
+(PyPI), which is exactly the {TestPyPI, PyPI} set the old pip-style pair
+intended. A comment in the workflow records the flag semantics and the
+uv version they were verified against, so the pip-style `--extra-index`
+doesn't get reintroduced.
+
+**Symptom (CI log):** pip pass green ("pip verification passed (installed:
+0.2.0)"), then the same `error: unexpected argument '--extra-index' found`
+from uv on every retry (its own tip pointed at `--extra-index-url`), then
+`install failed after 5 attempts`. Trusted publishing itself was
+innocent — the wheel was on TestPyPI and installable.
+
+**Why one flag instead of `--extra-index-url`:** the minimal fix (rename
+`--extra-index` → `--extra-index-url`) would work but uses a flag uv
+already marks deprecated, and it double-lists PyPI (`--index` adds TestPyPI
+to the default PyPI; `--extra-index-url pypi` adds PyPI again). Verified
+against local uv 0.10.12 `uv tool install --help` — index options are
+`--index` / `--default-index` (new-style) and deprecated pip-compat
+`--index-url` / `--extra-index-url`; no `--extra-index` exists. The
+runner's usage line in the failing log (`uv tool install --index <INDEX>
+--extra-index-url <EXTRA_INDEX_URL> <PACKAGE>`) matches that help text,
+so the same flags apply there. With
+`unsafe-best-match` the designation (default vs added) is irrelevant —
+best version across all indexes — so the uv pass still resolves the exact
+pin `==0.2.0` off TestPyPI alongside PyPI, matching the pip pass's index
+set (pip: TestPyPI primary + PyPI extra).
+
+**Commands:**
+- Reproduce locally: `uv tool install --index https://test.pypi.org/simple/ --extra-index https://pypi.org/simple/ --index-strategy unsafe-best-match cypqcready==0.2.0` → same `unexpected argument` error as CI.
+- Verify fix end-to-end against TestPyPI (with `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR` redirected to `/tmp/opencode`): `uv tool install --index https://test.pypi.org/simple/ --index-strategy unsafe-best-match cypqcready==0.2.0` → `+ cypqcready==0.2.0`, executable runs, `cypqcready --version` → `cypqcready 0.2.0`, `cypqcready selftest` OK, then `uv tool uninstall cypqcready`.
+- Workflow validation: `yaml.safe_load` parse + `bash -n` over all 10 embedded `run:` scripts (system python lacked pyyaml; scratch venv at `/tmp/opencode/verify-venv`); `shellcheck -S warning -s bash` on the extracted changed step → clean.
+
+**Verification:** local before/after reproduction (broken flag errors out;
+fixed flag installs the exact 0.2.0 wheel from TestPyPI and passes
+`--version` + `selftest`); YAML + `bash -n` + shellcheck clean;
+`aidc-scan` clean (semgrep + gitleaks; no other scanners in scope).
+
+**Notes:** The production `publish-pypi` verify step was never affected —
+it installs with the default index only and never passes extra-index
+flags. Left as-is (deliberate, not forgotten): the `install_with_retries`
+helper cannot distinguish deterministic CLI usage errors from transient
+CDN propagation, so a bad flag still burns ~1 min of retries before
+failing; exit codes don't discriminate at all (clap, pip and uv
+usage/network errors all exit 2 — verified), so a fix would need fragile
+stderr matching. Worth revisiting only if this bites again — the flag is
+now correct and guarded by a comment.
+
+---
+
 ## 2026-12-22 — docs: PACT adoption plan (HKMA/HKUST Digital Companion review)
 
 **Summary:** Reviewed the two documents the user copied from the HKMA/HKUST

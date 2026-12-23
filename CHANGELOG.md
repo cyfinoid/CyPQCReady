@@ -23,6 +23,18 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   runtime-injected and host-gated), and an e2e test covers the gate's
   truth table including suffix-spoofed hostnames.
 
+### Fixed
+
+- **TestPyPI release verification: fix `uv` index flag.** The uv
+  post-publish smoke test passed `--extra-index` to `uv tool install`,
+  which uv does not accept (its flag is `--extra-index-url`; the uv-native
+  `--index` already resolves *in addition to* the default PyPI index).
+  Any TestPyPI dry run reaching this step therefore burned all 5
+  attempts (4 retries) on a deterministic CLI error and failed the job
+  even though the publish itself and the pip verification had passed. The uv step now uses only
+  `--index https://test.pypi.org/simple/` + `unsafe-best-match`, with the
+  default index (PyPI) consulted alongside TestPyPI as intended.
+
 ## [0.2.0] — 2026-12-23
 
 ### Added

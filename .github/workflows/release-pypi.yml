@@ -257,9 +257,12 @@ jobs:
           echo "pip verification passed (installed: $PIP_VERSION)"
 
           echo "verifying with uv (second resolver)..."
+          # uv has no --extra-index (that is pip's --extra-index-url); uv's
+          # --index adds an index IN ADDITION TO the default index (PyPI),
+          # so one flag covers both indexes. Verified against uv 0.10.12
+          # (`uv tool install --help`).
           install_with_retries uv tool install \
             --index https://test.pypi.org/simple/ \
-            --extra-index https://pypi.org/simple/ \
             --index-strategy unsafe-best-match \
             "cypqcready==$EXPECTED"
           UV_VERSION=$(cypqcready --version | awk '{print $2}')
