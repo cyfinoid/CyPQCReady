@@ -337,6 +337,16 @@ def _target_component(inventory: dict) -> dict:
             if expired_ids:
                 props.append({"name": "cypqcready:pact:exceptionsExpiredIds",  # noqa: E501
                               "value": ", ".join(expired_ids)})
+    # Evidence record annotations (plan Phase E) — always present (every
+    # scan carries an evidence record); the review gate reads these from
+    # the CBOMs to date the supersession.
+    evidence = inventory.get("evidence") or {}
+    props.append({"name": "cypqcready:pact:evidenceMethod",
+                  "value": evidence.get("method") or certin.UNKNOWN})
+    props.append({"name": "cypqcready:pact:evidenceCollected",
+                  "value": evidence.get("collectedAt") or certin.UNKNOWN})
+    props.append({"name": "cypqcready:pact:evidenceFingerprint",
+                  "value": evidence.get("fingerprint") or certin.UNKNOWN})
     comp = {
         "type": "application",
         "bom-ref": "cqr:target",

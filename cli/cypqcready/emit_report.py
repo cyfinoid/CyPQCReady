@@ -84,6 +84,33 @@ def _certin_section(inventory: dict) -> list[str]:
     return lines
 
 
+def _evidence_section(inventory: dict) -> list[str]:
+    """Scan evidence record (plan Phase E): what was examined, how, when,
+    and what the findings cannot establish."""
+    ev = inventory.get("evidence") or {}
+    cov = ev.get("coverage") or {}
+    skipped = cov.get("skippedExtensions") or {}
+    ext_disp = ", ".join(f"{k} ({v})" for k, v in skipped.items()) or "none"
+    lines: list[str] = []
+    lines.append("## Scan evidence (PACT activity 4.1 / 6.1)")
+    lines.append("")
+    lines.append(f"- Method: {ev.get('method') or '—'}")
+    lines.append(f"- Collected: {ev.get('collectedAt') or '—'} · "
+                 f"fingerprint: {ev.get('fingerprint') or '—'}")
+    lines.append(
+        f"- Coverage: {cov.get('filesScanned', 0)} file(s) scanned, "
+        f"{cov.get('filesSkipped', 0)} skipped "
+        f"({cov.get('binaryFiles', 0)} binary); skipped extensions: "
+        f"{ext_disp}")
+    lines.append("- Limitations:")
+    for lim in ev.get("limitations") or []:
+        lines.append(f"  - {lim}")
+    lines.append("- Supersession: a newer scan of the same target "
+                 "supersedes this record (see `cypqcready review`).")
+    lines.append("")
+    return lines
+
+
 def _pact_section(inventory: dict) -> list[str]:
     """PACT programme contribution summary (activities per data/pact-map.json)."""
     lines: list[str] = []
@@ -338,6 +365,8 @@ def emit(inventory: dict) -> str:
     for t in inventory.get("timeline", []):
         lines.append(f"- **{t['date']}** — {t['event']}")
     lines.append("")
+
+    lines += _evidence_section(inventory)
 
     lines += _certin_section(inventory)
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
 from . import asn1min
 from . import pact as _pact
-from .util import fnv1a32, truncate
+from .util import fnv1a32, truncate, uuid_from_hash
 
 SEVERITY_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
 
@@ -111,6 +111,28 @@ ROADMAP = [
             "public-key material before the 2035 disallowance."
         ),
     },
+]
+
+
+# Evidence record (plan Phase E): every scan carries a formal, dated
+# evidence record — method, coverage, limitations — so consumers can judge
+# what the findings establish. The strings are mirrored byte-for-byte in
+# console/js/core.js. PACT Core's philosophy applies: omitted facts mean
+# unknown, never absent, safe or passed.
+EVIDENCE_METHOD_STATIC = ("static analysis (regex rules over source and "
+                          "configuration files)")
+EVIDENCE_METHOD_SEMGREP = "semgrep import (higher-precision rules)"
+EVIDENCE_LIMITATIONS = [
+    ("Static analysis finds usage in code and configuration, not runtime "
+     "negotiation; negotiated outcomes require network monitoring "
+     "(e.g. CryptoMon)."),
+    ("Regex detection has inherent false positives and negatives; the "
+     "semgrep mode offers higher precision on supported languages."),
+    ("Files skipped by extension or size remain unexamined; omitted "
+     "facts mean unknown, never absent, safe or passed."),
+    ("Evidence relates to the state examined at collection time; "
+     "component, configuration or provider changes can invalidate "
+     "earlier findings."),
 ]
 
 
@@ -623,6 +645,30 @@ class Engine:
             "assetsCount": len(class_counts),
         }
 
+    def build_evidence(self, findings: list[dict], stats: dict,
+                       now_iso: str) -> dict:
+        """Formal evidence record (plan Phase E). The fingerprint is the
+        same uuid_from_hash(fnv1a32(...)) the CBOM serial uses — a
+        deterministic content fingerprint, not a cryptographic digest."""
+        content = "".join(
+            f"{f['ruleId']}|{f['file']}|{f['line']}|{f['match']}"
+            for f in findings)
+        is_semgrep = any(f.get("engine") == "semgrep" for f in findings)
+        return {
+            "method": EVIDENCE_METHOD_SEMGREP if is_semgrep else \
+                EVIDENCE_METHOD_STATIC,
+            "coverage": {
+                "filesScanned": stats.get("filesScanned", 0),
+                "filesSkipped": stats.get("filesSkipped", 0),
+                "binaryFiles": stats.get("binaryFiles", 0),
+                "skippedExtensions": dict(sorted(
+                    (stats.get("skippedExts") or {}).items())),
+            },
+            "limitations": list(EVIDENCE_LIMITATIONS),
+            "collectedAt": now_iso,
+            "fingerprint": uuid_from_hash(fnv1a32(content)),
+        }
+
     def build_roadmap(self, findings: list[dict],
                       timing: dict | None = None) -> list[dict]:
         # Timing model (plan Phase C): required_start = deadlineDate
@@ -752,6 +798,9 @@ class Engine:
             "pact": _pact.build_pact_block(programme, findings, assets,
                                            today=now_iso[:10])
             if programme else None,
+            # Formal evidence record (plan Phase E): method, coverage,
+            # limitations, collection time, content fingerprint.
+            "evidence": self.build_evidence(findings, stats, now_iso),
         }
 
 
