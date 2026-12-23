@@ -146,6 +146,7 @@ cypqcready scan . --programme pact-programme.json          # explicit
 cypqcready scan .                                          # auto-discovered:
                                                            #   <target>/pact-programme.json, then CWD
 cypqcready scan . --format report                          # "PACT programme context" section
+cypqcready scan . --format pact-core                       # urn:pact:core:1.0-shaped export
 cypqcready scan . --format cbom                            # cypqcready:pact:* component properties
 cypqcready validate pact-programme.json --profile pact     # CI consistency gate (exit 1 on issues)
 ```
@@ -159,6 +160,13 @@ programme (broken JSON, dangling refs, bad dates) aborts the scan.
   finding/asset counts with severity breakdowns, per-use counts, the
   unassigned remainder, dependencies with `forecastLagDays` (forecast minus
   required-by), per-asset attribution, and the normalised `timing` inputs.
+  Independent of any programme, every inventory also carries an
+  **`evidence` record**: method, coverage (files scanned/skipped, skipped
+  extensions, binaries), the standing limitations of static analysis,
+  collection time, and a content fingerprint (the same fingerprint the
+  CBOM serial uses) — so consumers can judge what the findings establish,
+  and `cypqcready review` can state that a newer scan supersedes the
+  older evidence.
 - **Markdown report** gains a *PACT programme context* section: estate
   table, the dependency table with the three dates kept separate, and the
   exception register (scope, owner, expiry, status, covered counts).
@@ -174,7 +182,23 @@ programme (broken JSON, dangling refs, bad dates) aborts the scan.
 - **CI gate and quarterly review** honour the register: `--fail-on`
   counts only findings not covered by an active exception (the stderr
   policy line reports the suppressed count), and `review` fails (exit 2)
-  when exceptions expired since the previous review.
+  when exceptions expired since the previous review. Review output also
+  dates the evidence supersession — previous fingerprint and collection
+  time vs current — reading the evidence annotations every CBOM now
+  carries (`cypqcready:pact:evidence{Method,Collected,Fingerprint}`).
+- **`--format pact-core`** emits a `urn:pact:core:1.0`-shaped dataset:
+  programme context, synthesized parties (one per distinct owner
+  string), estates/outcomes/uses/dependencies, every crypto asset as a
+  component with one recorded state, and every finding as an occurrence
+  with a `present` assertion backed by the scan evidence record.
+  Occurrence attribution is always `proposed` (static analysis never
+  claims confirmed runtime behaviour). Accepted exceptions are
+  summarised in the dataset description instead of being exported as
+  issues — the PACT Core issue model requires accept-decision and
+  criterion links this tool deliberately does not model; the register
+  stays authoritative in CyPQCReady's own outputs. Validated against
+  the published model in CI when the local reference copy and the
+  optional `jsonschema` test dependency are available.
 - The **web console** renders the same sections byte-identically when a
   `pact-programme.json` is dropped together with source files (or
   understands the example corpus + example programme). Note: files picked

@@ -23,7 +23,7 @@ from contextlib import redirect_stdout
 
 from . import INVENTORY_SCHEMA, TOOL_NAME, __version__
 from . import emit_cdx, emit_csaf, emit_qbom, emit_report, emit_sarif, \
-    emit_spdx, emit_vex
+    emit_spdx, emit_vex, emit_pactcore
 from . import semgrep_import, validate as _validate
 from . import config as _config
 from . import pact as _pact
@@ -104,6 +104,8 @@ def _format_doc(inventory: dict, fmt: str, cdx_version: str,
             emit_qbom.emit(inventory, qbom_meta, cdx_version), indent=2) + "\n"
     if fmt == "spdx":
         return json.dumps(emit_spdx.emit(inventory), indent=2) + "\n"
+    if fmt == "pact-core":
+        return json.dumps(emit_pactcore.emit(inventory), indent=2) + "\n"
     if fmt == "sarif":
         return json.dumps(emit_sarif.emit(inventory), indent=2) + "\n"
     if fmt == "report":
@@ -112,7 +114,7 @@ def _format_doc(inventory: dict, fmt: str, cdx_version: str,
 
 
 FORMATS = ("table", "json", "cbom", "vex", "csaf", "qbom", "spdx",
-           "sarif", "report")
+           "pact-core", "sarif", "report")
 
 
 _OUTPUT_SUFFIX = {
@@ -122,6 +124,7 @@ _OUTPUT_SUFFIX = {
     "csaf": "cypqcready.csaf.json",
     "qbom": "cypqcready.qbom.json",
     "spdx": "cypqcready.spdx.json",
+    "pact-core": "cypqcready.pact-core.json",
     "sarif": "cypqcready.sarif.json",
     "report": "cypqcready.report.md",
     "table": "cypqcready.txt",
@@ -459,6 +462,18 @@ def _int_prop(props: dict[str, str], name: str) -> int:
         return 0
 
 
+def _evidence_of(doc: dict) -> dict:
+    """Evidence record carried in a CBOM's target properties
+    (cypqcready:pact:evidence* — plan Phase E)."""
+    props = _target_props(doc)
+    return {
+        "fingerprint": props.get("cypqcready:pact:evidenceFingerprint")
+        or None,
+        "collected": props.get("cypqcready:pact:evidenceCollected") or None,
+        "method": props.get("cypqcready:pact:evidenceMethod") or None,
+    }
+
+
 def cmd_review(args) -> int:
     """CERT-In 8.4.2.8 / 7.1.15: quarterly review gate. Diff two CBOMs,
     report drift and days-to-IR-8547-deadline; exit 2 on regressions."""
@@ -493,11 +508,21 @@ def cmd_review(args) -> int:
         print(f"error: --now must be ISO-8601 (got {args.now!r})",
               file=sys.stderr)
         return 1
+    prev_ev, curr_ev = _evidence_of(previous), _evidence_of(current)
+    if prev_ev["fingerprint"] and curr_ev["fingerprint"]:
+        evidence_line = (f"- evidence: previous `{prev_ev['fingerprint']}` "
+                         f"({prev_ev['collected'] or '?'}) superseded by "
+                         f"current `{curr_ev['fingerprint']}` "
+                         f"({curr_ev['collected'] or '?'})")
+    else:
+        evidence_line = ("- evidence: no evidence record in one or both "
+                         "documents (regenerate with a current version)")
     lines = [f"# CERT-In quarterly review — {today}", "",
              f"- previous: `{args.previous}` "
              f"({(previous.get('metadata') or {}).get('timestamp', '?')})",
              f"- current : `{args.current}` "
              f"({(current.get('metadata') or {}).get('timestamp', '?')})",
+             evidence_line,
              ""]
 
     added = [r for r in curr if r not in prev]

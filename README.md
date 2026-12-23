@@ -73,6 +73,7 @@ cypqcready scan . --format vex                    # VEX (CERT-In §6 statuses)
 cypqcready scan . --format csaf                   # CSAF 2.0 advisory
 cypqcready scan . --format qbom --qbom-meta qbom.json   # QBOM (Table 8)
 cypqcready scan . --format spdx --format report --out artifacts/
+cypqcready scan . --format pact-core                       # PACT Core 1.0 dataset (HKMA/HKUST-shaped)
 cypqcready scan . --fail-on high                  # CI gate, exit 2 on breach
 cypqcready scan . --supplier "Acme Corp" --namespace AcmeCorp \
                  --bom-level complete --bom-class source --format cbom

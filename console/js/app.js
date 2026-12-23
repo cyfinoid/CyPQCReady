@@ -567,6 +567,8 @@
       fn: function (inv) { return JSON.stringify(CQR.emitCdx(inv, "1.6"), null, 2); } },
     { key: "spdx", label: "SPDX 3.0.1 (crypto extension)", file: "cypqcready.spdx.json",
       fn: function (inv) { return JSON.stringify(CQR.emitSpdx(inv), null, 2); } },
+    { key: "pactcore", label: "PACT Core 1.0 (HKMA/HKUST-shaped)", file: "cypqcready.pact-core.json",
+      fn: function (inv) { return JSON.stringify(CQR.emitPactCore(inv), null, 2); } },
     { key: "vex", label: "VEX 1.7 (CERT-In §6)", file: "cypqcready.vex.json",
       fn: function (inv) { return JSON.stringify(CQR.emitVex(inv, "1.7"), null, 2); } },
     { key: "csaf", label: "CSAF 2.0 advisory", file: "cypqcready.csaf.json",

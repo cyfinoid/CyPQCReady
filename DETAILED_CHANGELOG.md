@@ -398,6 +398,137 @@ match the diff.
 
 ---
 
+## 2026-12-23 — PACT evidence record + review supersession (plan Phase E)
+
+**Summary:** Implemented Phase E of `docs/pact-plan.md`: every scan
+produces a formal, dated evidence record (method, coverage, standing
+limitations, collection time, content fingerprint), emitted always —
+programme or not — as an inventory block, a report section, and CBOM
+target annotations. The quarterly review reads the annotations from two
+CBOMs and states explicitly that the current evidence supersedes the
+previous (PACT's "evidence relates to the state that was examined" +
+`supersedes_ref` concept), degrading deterministically for old CBOMs.
+
+**How:**
+- `engine.py`: `EVIDENCE_METHOD_STATIC` / `EVIDENCE_METHOD_SEMGREP` /
+  `EVIDENCE_LIMITATIONS` (four strings; the fourth encodes PACT's
+  state-relativity rationale for supersession) + `Engine.build_evidence`
+  (fingerprint = `uuid_from_hash(fnv1a32(ruleId|file|line|match …))` —
+  the same content the CBOM serial uses; method auto-detected from the
+  findings' `engine: "semgrep"` marker) + `inventory["evidence"]`.
+  `console/js/core.js`: byte-identical mirror (`Engine.buildEvidence`,
+  constants, `buildInventory` wiring).
+- `emit_cdx.py`/`core.js`: `cypqcready:pact:evidence{Method,Collected,
+  Fingerprint}` on the target component — **unconditional** (a
+  development smoke test caught the first version emitting them inside
+  the programme-conditional, leaving programme-less CBOMs without
+  evidence for the review gate).
+- `emit_report.py`/`core.js`: "Scan evidence (PACT activity 4.1 / 6.1)"
+  section — method, collected+fingerprint, coverage with skipped
+  extensions, the four limitations as bullets, and the supersession
+  note; placed between the IR 8547 timeline and the CERT-In section.
+- `cli.py`: `_evidence_of(doc)` reads the annotations from a CBOM;
+  `cmd_review` gains the dated supersession line in its header
+  ("- evidence: previous `<fp>` (<ts>) superseded by current `<fp>`
+  (<ts>)"), falling back to "no evidence record in one or both
+  documents" when annotations are absent.
+- Docs: `docs/pact-companion.md` evidence bullet + review description.
+- Tests: `test_pact.py` 68 → 74 (block shape incl. fingerprint ==
+  CBOM serial; semgrep method detection via `import-semgrep`; report
+  section content incl. exactly four limitation bullets; CBOM
+  annotations; review supersession line with both timestamps; review
+  degradation with evidence-stripped CBOMs). e2e: parity covers the
+  record automatically; surfaced-data assertions added.
+
+**Commands run:** `PYTHONPATH=cli python3 -m pytest cli/tests -q`;
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q`; JS↔Python
+parity script before tests; aidc-scan.
+
+**Verification:** pre-completion checklist self-review — the
+fingerprint is documented as a content fingerprint (not a crypto
+digest) in the code and guide; old-CBOM degradation is asserted, not
+assumed; intent statements in CHANGELOG/companion match the diff.
+
+---
+
+## 2026-12-23 — PACT Core 1.0 export (plan Phase F, capstone)
+
+**Summary:** Implemented the optional Phase F capstone: `--format
+pact-core` emits a `urn:pact:core:1.0`-shaped dataset built purely from
+the inventory — programme context, synthesized parties, the business
+mapping (estates/outcomes/uses/dependencies), components with typed
+crypto details and one recorded state each, and per-finding occurrences
+with assertions backed by the scan evidence record. Emitted by both
+engines byte-identically and schema-validated against the published
+model when the local reference copy and the optional `jsonschema` test
+dependency are available (skipped cleanly otherwise — hermeticity).
+
+**How:**
+- `cli/cypqcready/emit_pactcore.py` (new): pure function of the
+  inventory. Mapping decisions (each mirrored in JS):
+  - parties: one per distinct owner string (estates → outcomes →
+    dependency internal owners → controllers; roles accumulate), plus
+    the scanner as `party-cypqcready` (organisation); programme
+    `owner_ref` falls back to first estate owner → scanner party.
+  - occurrence `attribution` is always `proposed` — static analysis
+    never claims confirmed runtime behaviour (PACT vocabulary
+    unassigned/proposed/confirmed/conflicting).
+  - unknown required strings → explicit `Not recorded`.
+  - components map to typed `crypto` objects exactly like the CBOM's
+    CycloneDX assetTypes (algorithm/protocol/certificate/
+    related_crypto_material); one synthetic state each with a context
+    (environment/path/boundary).
+  - dependency date fields are strings-or-absent (null is invalid in
+    the model — an absent commitment stays absent); update logs are NOT
+    exported (PACT Core items are readiness records with ids/evidence
+    our programme format doesn't carry).
+  - exceptions are NOT exported as issues: schema allOf for
+    `kind: "exception"` demands `exception_decision_ref`,
+    `safeguards`, `expires_at` AND ≥1 unmet criterion/requirement ref,
+    plus semantic rule R10 (accept_exception decision links) — this
+    tool deliberately models no decisions or criteria. The register is
+    summarised in the dataset description and stays authoritative in
+    CyPQCReady's own outputs.
+  - evidence record carries `content` (the fingerprint) — the model
+    requires content or uri, and `digest` would need a sha256-prefixed
+    value our fnv1a32 fingerprint is not.
+  - ids slugified into the dataset-wide namespace with deterministic
+    `-2` collision suffixes.
+- Schema validation drove three real fixes during development (content
+  required on evidence; null-vs-absent dates; issues/update family
+  removal) — all caught by validating against the published schema
+  locally, not assumed.
+- `cli.py`: `pact-core` format registered (`cypqcready.pact-core.json`);
+  `console/js/core.js`: `CQR.emitPactCore` + `CQR.pactCoreCryptoFor` +
+  `CQR.pactCorePartyId` mirrors; `console/js/app.js`: Export button.
+- Tests: `test_pact.py` 74 → 87 (header/required-fields contract incl.
+  source/state/assertion sub-records; dataset-wide ID uniqueness +
+  every ref resolves; party synthesis incl. the deliberately-absent
+  exception owner; occurrences cover every finding; dates
+  absent-not-null; programme-less minimal export; determinism; CLI
+  format e2e; `TestPactCoreSchemaValidation` runs the real published
+  schema via `pytest.importorskip("jsonschema")` + local reference
+  copy, skipping cleanly when either is absent — passes under
+  `.venv-qa`). e2e: programme parity extended with `pactCore`
+  byte-equality.
+- Docs: `docs/pact-companion.md` (export bullet + CLI line), README
+  quick start.
+
+**Commands run:** `PYTHONPATH=cli python3 -m pytest cli/tests -q` → 310
+passed, 8 skipped (7 pre-existing + schema test under system python);
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q` → 21 passed;
+schema validation under `.venv-qa` → PASSED (both programme paths);
+JS↔Python parity walk; aidc-scan.
+
+**Verification:** pre-completion checklist self-review — export contract
+asserted field-by-field and ref-by-ref; the two deliberate omissions
+(issues, update logs) are documented in code, guide and CHANGELOG with
+the schema reasons; parity held for both programme paths.
+
+---
+
+
+
 
 
 

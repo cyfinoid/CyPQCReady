@@ -756,6 +756,42 @@
     });
   };
 
+  // Evidence record (mirror of engine.py, plan Phase E): every scan
+  // carries a formal, dated evidence record. Strings are mirrored
+  // byte-for-byte.
+  var EVIDENCE_METHOD_STATIC = "static analysis (regex rules over source and configuration files)";
+  var EVIDENCE_METHOD_SEMGREP = "semgrep import (higher-precision rules)";
+  var EVIDENCE_LIMITATIONS = [
+    "Static analysis finds usage in code and configuration, not runtime negotiation; negotiated outcomes require network monitoring (e.g. CryptoMon).",
+    "Regex detection has inherent false positives and negatives; the semgrep mode offers higher precision on supported languages.",
+    "Files skipped by extension or size remain unexamined; omitted facts mean unknown, never absent, safe or passed.",
+    "Evidence relates to the state examined at collection time; component, configuration or provider changes can invalidate earlier findings.",
+  ];
+
+  Engine.prototype.buildEvidence = function (findings, stats, nowIso) {
+    var content = findings.map(function (f) {
+      return f.ruleId + "|" + f.file + "|" + f.line + "|" + f.match;
+    }).join("");
+    var isSemgrep = findings.some(function (f) {
+      return f.engine === "semgrep";
+    });
+    var skipped = (stats && stats.skippedExts) || {};
+    var skippedSorted = Object.keys(skipped).sort().reduce(
+      function (acc, k) { acc[k] = skipped[k]; return acc; }, {});
+    return {
+      method: isSemgrep ? EVIDENCE_METHOD_SEMGREP : EVIDENCE_METHOD_STATIC,
+      coverage: {
+        filesScanned: (stats && stats.filesScanned) || 0,
+        filesSkipped: (stats && stats.filesSkipped) || 0,
+        binaryFiles: (stats && stats.binaryFiles) || 0,
+        skippedExtensions: skippedSorted,
+      },
+      limitations: EVIDENCE_LIMITATIONS.slice(),
+      collectedAt: nowIso,
+      fingerprint: CQR.uuidFromHash(CQR.fnv1a32(content)),
+    };
+  };
+
   Engine.prototype.buildInventory = function (findings, stats, nowIso,
                                               org, bom, programme) {
     var sorted = CQR.sortFindings(findings);
@@ -792,6 +828,8 @@
       // PACT programme context (plan Phase B): mirror of engine.py.
       pact: programme ? CQR.pactBuildBlock(programme, sorted, assets,
         nowIso.slice(0, 10)) : null,
+      // Formal evidence record (plan Phase E).
+      evidence: this.buildEvidence(sorted, stats, nowIso),
     };
   };
 
@@ -2037,6 +2075,16 @@
         }
       }
     }
+    // Evidence record annotations (plan Phase E) — always present
+    // (mirror of emit_cdx._target_component); the review gate reads
+    // these from the CBOMs to date the supersession.
+    var ev = inventory.evidence || {};
+    targetProps.push({ name: "cypqcready:pact:evidenceMethod",
+      value: ev.method || CERTIN_UNKNOWN });
+    targetProps.push({ name: "cypqcready:pact:evidenceCollected",
+      value: ev.collectedAt || CERTIN_UNKNOWN });
+    targetProps.push({ name: "cypqcready:pact:evidenceFingerprint",
+      value: ev.fingerprint || CERTIN_UNKNOWN });
     var targetComp = {
       type: "application",
       "bom-ref": "cqr:target",
@@ -2307,6 +2355,337 @@
     if (entry.transition) parts.push(entry.transition);
     return CQR.truncate(parts.join("; "), 512);
   }
+
+  // -------------------------------------------------- PACT Core export
+  // Mirror of emit_pactcore.py (plan Phase F): a urn:pact:core:1.0-shaped
+  // dataset built purely from the inventory. Every mapping decision —
+  // synthesized owner parties, attribution always "proposed", "Not
+  // recorded" placeholders, dated-exceptions-only issues, slugified ids
+  // with collision suffixes — is mirrored exactly.
+
+  CQR.PACT_CORE_SCHEMA = "urn:pact:core:1.0";
+  CQR.PACT_CORE_VERSION = "1.0";
+  CQR.PACT_TOOL_PARTY_ID = "party-cypqcready";
+  CQR.PACT_EVIDENCE_ID = "evidence-scan";
+  CQR.PACT_PROGRAMME_ID = "programme";
+  CQR.PACT_NOT_RECORDED = "Not recorded";
+
+  CQR.pactCorePartyId = function (owner, used, suffixes) {
+    var slug = CQR.slugify("party-" + (owner || "unknown"));
+    if (!used[slug]) {
+      used[slug] = true;
+      suffixes[owner] = 1;
+      return slug;
+    }
+    suffixes[owner] = (suffixes[owner] || 1) + 1;
+    slug = slug + "-" + suffixes[owner];
+    used[slug] = true;
+    return slug;
+  };
+
+  CQR.pactCoreCryptoFor = function (asset) {
+    // Mirror of emit_pactcore._crypto_for: PACT Core crypto object per
+    // asset (same assetType mapping as the CBOM emitter).
+    var aid = asset.id;
+    if (aid === "@tls-config") {
+      var proto = asset.protocol || {};
+      var versions = (proto.versions || []).join(", ");
+      var out = { asset_type: "protocol" };
+      if (versions) out.protocol = { version: versions };
+      return out;
+    }
+    if (aid === "@certificate") {
+      var cert = asset.cert || {};
+      var certOut = {};
+      [["subject", "subject"], ["issuer", "issuer"],
+       ["notValidBefore", "not_before"], ["notValidAfter", "not_after"]]
+        .forEach(function (pair) {
+          if (cert[pair[0]]) certOut[pair[1]] = cert[pair[0]];
+        });
+      return { asset_type: "certificate", certificate: certOut };
+    }
+    if (aid === "@private-key" || aid === "@keystore" || aid === "@material") {
+      var mt = aid === "@private-key" ? "private-key"
+        : (aid === "@keystore" ? "keystore" : "other");
+      return { asset_type: "related_crypto_material",
+        related_crypto_material: { material_type: mt } };
+    }
+    var entry = asset.algorithm || {};
+    var alg = {};
+    if (entry.primitive) alg.primitive = entry.primitive;
+    if (aid.charAt(0) !== "@") alg.parameter_set = aid;
+    if (entry.oid) alg.oid = entry.oid;
+    return { asset_type: "algorithm", algorithm: alg };
+  };
+
+  CQR.emitPactCore = function (inventory) {
+    var meta = inventory.meta || {};
+    var org = meta.org || {};
+    var target = meta.target || "scan-target";
+    var now = inventory.generated;
+    var pact = inventory.pact || {};
+    var programme = pact.programme || {};
+    var evidence = inventory.evidence || {};
+    var findings = inventory.findings || [];
+    var assets = inventory.assets || [];
+    var estatesIn = pact.estates || [];
+    var outcomesIn = pact.outcomes || [];
+    var usesIn = pact.uses || [];
+    var depsIn = pact.dependencies || [];
+    var exceptions = pact.exceptions || { active: [], expired: [],
+      undated: [] };
+    var NR = CQR.PACT_NOT_RECORDED;
+
+    var parties = [{
+      id: CQR.PACT_TOOL_PARTY_ID,
+      title: "cypqcready (automated scanner)",
+      kind: "organisation",
+      roles: ["Evidence collection (static analysis)"],
+    }];
+    var usedIds = {};
+    usedIds[CQR.PACT_TOOL_PARTY_ID] = true;
+    var suffixes = {};
+    var partyByOwner = {};
+
+    function ownerParty(owner, role) {
+      if (typeof owner !== "string" || !owner.trim()) {
+        return CQR.PACT_TOOL_PARTY_ID;
+      }
+      if (!partyByOwner[owner]) {
+        var pid = CQR.pactCorePartyId(owner, usedIds, suffixes);
+        partyByOwner[owner] = pid;
+        parties.push({ id: pid, title: owner, kind: "team", roles: [role] });
+      } else {
+        parties.forEach(function (party) {
+          if (party.id === partyByOwner[owner] &&
+              party.roles.indexOf(role) === -1) {
+            party.roles.push(role);
+          }
+        });
+      }
+      return partyByOwner[owner];
+    }
+
+    var estateParties = estatesIn.map(function (est) {
+      return ownerParty(est.owner, "Cryptographic estate owner");
+    });
+    outcomesIn.forEach(function (out) {
+      ownerParty(out.owner, "Protected outcome owner");
+    });
+    depsIn.forEach(function (dep) {
+      ownerParty(dep.internalOwner, "Internal dependency owner");
+      ownerParty(dep.controller, "External dependency controller");
+    });
+
+    var programmeOwner = estateParties.length ? estateParties[0]
+      : CQR.PACT_TOOL_PARTY_ID;
+
+    var undatedCount = (exceptions.undated || []).length;
+    var activeCount = (exceptions.active || []).length;
+    var expiredCount = (exceptions.expired || []).length;
+    var methodDisp = evidence.method || "static analysis";
+    var description = "Cryptographic inventory and programme context " +
+      "exported from a cypqcready scan of " + target + " (" + methodDisp +
+      "). " + findings.length + " finding(s) across " + assets.length +
+      " crypto asset(s). " +
+      (activeCount + expiredCount + undatedCount
+        ? (activeCount + expiredCount + undatedCount) +
+          " accepted exception(s) (" + activeCount + " active / " +
+          expiredCount + " expired / " + undatedCount + " undated) are " +
+          "recorded in the programme file and the cypqcready outputs; " +
+          "they are not exported as PACT Core issues because that model " +
+          "requires accept-decision and criterion links. " : "") +
+      "Decisions, approvals and governance remain with the organisation; " +
+      "this export carries scanner evidence only.";
+    var programmeRec = {
+      id: CQR.PACT_PROGRAMME_ID,
+      title: programme.title || ("cypqcready scan programme for " + target),
+      institution: ((org.supplier || {}).name) || NR,
+      owner_ref: programmeOwner,
+      scope: "Scanned target " + target + ": " +
+        ((evidence.coverage || {}).filesScanned || 0) + " file(s) scanned, " +
+        ((evidence.coverage || {}).filesSkipped || 0) + " skipped.",
+      exclusions: Object.keys(((evidence.coverage || {}).skippedExtensions)
+        || {}),
+      governance: "Decisions and approvals remain with the organisation's " +
+        "own governance records; this export carries scanner evidence only.",
+      review: "Re-scan and compare with `cypqcready review` at least " +
+        "quarterly, and after material changes.",
+      requirements: [],
+    };
+
+    var estatesOut = estatesIn.map(function (est, i) {
+      return {
+        id: est.id === undefined ? null : est.id,
+        title: est.title || est.id,
+        owner_ref: estateParties[i],
+        scope: est.scope || est.title || NR,
+        exclusions: (est.exclusions || []).slice(),
+      };
+    });
+
+    var outcomesOut = outcomesIn.map(function (out) {
+      return {
+        id: out.id === undefined ? null : out.id,
+        title: out.title || out.id,
+        owner_ref: ownerParty(out.owner, "Protected outcome owner"),
+        protection: out.protection || NR,
+        consequences: out.consequences || NR,
+        protection_period: out.protectionPeriod || NR,
+      };
+    });
+
+    var usesOut = usesIn.map(function (use) {
+      return {
+        id: use.id === undefined ? null : use.id,
+        title: use.title || use.id,
+        estate_ref: use.estateRef === undefined ? null : use.estateRef,
+        outcome_refs: (use.outcomeRefs || []).slice(),
+        purpose: use.purpose || use.title || NR,
+        scope: "Match rules are applied at scan time; see the inventory's " +
+          "pact block for per-use counts.",
+      };
+    });
+
+    var depsOut = depsIn.map(function (dep) {
+      var depRec = {
+        id: dep.id === undefined ? null : dep.id,
+        title: dep.title || dep.id,
+        use_refs: (dep.useRefs || []).slice(),
+        controller_ref: ownerParty(dep.controller,
+          "External dependency controller"),
+        internal_owner_ref: ownerParty(dep.internalOwner,
+          "Internal dependency owner"),
+        required_capability: dep.requiredCapability || NR,
+        constraints: (dep.constraints || []).slice(),
+        // updates are not exported: PACT Core items are `readiness`
+        // records requiring their own ids/evidence links (see
+        // emit_pactcore.py).
+      };
+      // Date fields are strings-or-absent in the PACT Core model; an
+      // absent commitment stays absent (never null, never invented).
+      [["requiredBy", "required_by"],
+       ["supplierForecastBy", "supplier_forecast_by"],
+       ["supplierCommittedBy", "supplier_committed_by"]].forEach(
+        function (pair) {
+          if (dep[pair[0]]) depRec[pair[1]] = dep[pair[0]];
+        });
+      return depRec;
+    });
+
+    var componentsOut = [];
+    var stateByAsset = {};
+    assets.forEach(function (asset) {
+      var cid = "component-" + CQR.slugify(asset.id);
+      var stateId = "state-" + CQR.slugify(asset.id);
+      stateByAsset[asset.id] = stateId;
+      componentsOut.push({
+        id: cid,
+        title: asset.name || asset.id,
+        kind: "cryptographic_asset",
+        crypto: CQR.pactCoreCryptoFor(asset),
+        external_ids: [{ system: "cypqcready", value: asset.id }],
+        states: [{
+          id: stateId,
+          title: (asset.name || asset.id) + " \u2014 as scanned",
+          instance: "as-scanned",
+          recorded_at: now,
+          context: {
+            environment: "static analysis scan",
+            path: "primary",
+            boundary: "source and configuration files of the scan target",
+          },
+          configuration: "as recorded by the scan at " + now,
+        }],
+      });
+    });
+
+    var fidToAsset = {};
+    assets.forEach(function (asset) {
+      (asset.findingIds || []).forEach(function (fid) {
+        fidToAsset[fid] = asset.id;
+      });
+    });
+    var occurrencesOut = [];
+    findings.forEach(function (f) {
+      var assetId = fidToAsset[f.id];
+      if (assetId === undefined) return; // never fabricate an asset link
+      occurrencesOut.push({
+        id: "occ-" + CQR.slugify(f.id),
+        title: (f.label || f.ruleId) + " in " + f.file + ":" + f.line,
+        asset_ref: "component-" + CQR.slugify(assetId),
+        host_state_ref: stateByAsset[assetId],
+        role: f.role || "use",
+        location: f.file + ":" + f.line,
+        attribution: "proposed",
+        assertions: [{
+          id: "assert-" + CQR.slugify(f.id),
+          kind: "present",
+          result: "positive",
+          evidence_refs: [CQR.PACT_EVIDENCE_ID],
+          rationale: "Matched by rule " + f.ruleId + " at " + f.file + ":" +
+            f.line + ".",
+        }],
+      });
+    });
+
+    var cov = evidence.coverage || {};
+    var skipped = cov.skippedExtensions || {};
+    var extDisp = Object.keys(skipped).map(function (k) {
+      return k + " (" + skipped[k] + ")";
+    }).join(", ") || "none";
+    var evidenceRec = {
+      id: CQR.PACT_EVIDENCE_ID,
+      title: "cypqcready scan evidence for " + target,
+      source: {
+        name: "cypqcready scan",
+        owner_ref: CQR.PACT_TOOL_PARTY_ID,
+        document_id: "cypqcready-inventory",
+        version: "0.1.0",
+        format: "cypqcready inventory JSON",
+        refresh: "Regenerate on every scan; compare with " +
+          "`cypqcready review`.",
+        confidence_basis: "Static analysis of the scanned files at " +
+          "collection time; standing limitations are listed on this record.",
+      },
+      collected_at: evidence.collectedAt || now,
+      period_start: evidence.collectedAt || now,
+      period_end: evidence.collectedAt || now,
+      method: evidence.method || NR,
+      subject_refs: componentsOut.map(function (c) { return c.id; }),
+      coverage: (cov.filesScanned || 0) + " file(s) scanned, " +
+        (cov.filesSkipped || 0) + " skipped (" + (cov.binaryFiles || 0) +
+        " binary); skipped extensions: " + extDisp,
+      limitations: (evidence.limitations || []).slice(),
+      // The evidence content is the inventory itself (see source); the
+      // fingerprint identifies it deterministically. The PACT Core
+      // evidence model requires content or uri.
+      content: evidence.fingerprint || NR,
+    };
+
+    // Issues deliberately not exported — the PACT Core issue model
+    // requires accept-decision and criterion links for kind "exception"
+    // (schema allOf + semantic rule R10); see emit_pactcore.py.
+
+    return {
+      "$schema": CQR.PACT_CORE_SCHEMA,
+      schema_version: CQR.PACT_CORE_VERSION,
+      dataset_id: programme.datasetId || ("cypqcready-" +
+        CQR.slugify(target)),
+      exported_at: now,
+      provenance: programme.provenance || "operational",
+      description: description,
+      programme: programmeRec,
+      parties: parties,
+      estates: estatesOut,
+      outcomes: outcomesOut,
+      uses: usesOut,
+      dependencies: depsOut,
+      components: componentsOut,
+      occurrences: occurrencesOut,
+      evidence: [evidenceRec],
+    };
+  };
 
   CQR.emitVex = function (inventory, specVersion) {
     specVersion = specVersion || "1.7";
@@ -3036,6 +3415,31 @@
       L.push("- **" + t.date + "** — " + t.event);
     });
     L.push("");
+    // Scan evidence section (mirror of emit_report._evidence_section).
+    (function () {
+      var ev = inventory.evidence || {};
+      var cov = ev.coverage || {};
+      var skipped = cov.skippedExtensions || {};
+      var extDisp = Object.keys(skipped).map(function (k) {
+        return k + " (" + skipped[k] + ")";
+      }).join(", ") || "none";
+      L.push("## Scan evidence (PACT activity 4.1 / 6.1)");
+      L.push("");
+      L.push("- Method: " + (ev.method || "\u2014"));
+      L.push("- Collected: " + (ev.collectedAt || "\u2014") +
+        " \u00b7 fingerprint: " + (ev.fingerprint || "\u2014"));
+      L.push("- Coverage: " + (cov.filesScanned || 0) +
+        " file(s) scanned, " + (cov.filesSkipped || 0) + " skipped (" +
+        (cov.binaryFiles || 0) + " binary); skipped extensions: " +
+        extDisp);
+      L.push("- Limitations:");
+      (ev.limitations || []).forEach(function (lim) {
+        L.push("  - " + lim);
+      });
+      L.push("- Supersession: a newer scan of the same target supersedes " +
+        "this record (see `cypqcready review`).");
+      L.push("");
+    })();
     certinReportSection(inventory, L).forEach(function (line) { L.push(line); });
     pactReportSection(inventory, L);
     pactProgrammeSection(inventory, L);

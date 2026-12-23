@@ -425,11 +425,12 @@ class TestDeepParity:
             "2026-12-21T00:00:00Z", {}, {}, programme);
           return { inventory: inv,
                    cdx17: window.CQR.emitCdx(inv, "1.7"),
+                   pactCore: window.CQR.emitPactCore(inv),
                    report: window.CQR.emitReport(inv) };
         }""", [programme_text])
 
         sys.path.insert(0, str(REPO / "cli"))
-        from cypqcready import emit_cdx, emit_report
+        from cypqcready import emit_cdx, emit_pactcore, emit_report
         from cypqcready.engine import Engine
         from cypqcready import load_registry, load_rules, load_vulndb
         from cypqcready.pact import load_programme
@@ -453,10 +454,12 @@ class TestDeepParity:
         py = {
             "inventory": inv,
             "cdx17": emit_cdx.emit(inv, "1.7"),
+            "pactCore": emit_pactcore.emit(inv),
             "report": emit_report.emit(inv),
         }
         assert py["inventory"] == js_state["inventory"], "inventory differs"
         assert py["cdx17"] == js_state["cdx17"], "CycloneDX 1.7 differs (programme)"
+        assert py["pactCore"] == js_state["pactCore"], "PACT Core differs"
         assert py["report"] == js_state["report"], "report differs (programme)"
 
         # The programme data must actually surface in both outputs.
@@ -472,6 +475,10 @@ class TestDeepParity:
         assert "## PACT programme context" in py["report"]
         assert "| +15d |" in py["report"]
         assert "*Required start: 2030-05-05" in py["report"]
+        # evidence record (plan Phase E): always present, parity-checked
+        assert "## Scan evidence (PACT activity 4.1 / 6.1)" in py["report"]
+        assert any(p["name"] == "cypqcready:pact:evidenceFingerprint"
+                   for p in py["cdx17"]["metadata"]["component"]["properties"])
         # exceptions (plan Phase D): register, target counts, asset property
         assert "### Exceptions" in py["report"]
         assert any(p["name"] == "cypqcready:pact:exceptionsActive"

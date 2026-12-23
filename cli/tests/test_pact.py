@@ -16,9 +16,10 @@ import pytest
 
 import cypqcready
 from cypqcready import cli, load_pact_map
-from cypqcready import emit_cdx, emit_report
+from cypqcready import emit_cdx, emit_pactcore, emit_report
 from cypqcready import pact as pact_mod
-from cypqcready.engine import Engine
+from cypqcready.engine import (EVIDENCE_METHOD_SEMGREP,
+                               EVIDENCE_METHOD_STATIC, Engine)
 from cypqcready.pact import (ProgrammeError, attribute_findings,
                              load_programme, use_matches_finding,
                              validate_programme)
@@ -857,6 +858,358 @@ class TestTimingValidation(unittest.TestCase):
     def test_bad_threat_date(self):
         issues = self._with_timing({"threatScenarioDate": "2030-13-01"})
         self.assertTrue(any("real calendar date" in i for i in issues))
+
+
+class TestEvidence(unittest.TestCase):
+    """Plan Phase E: formal evidence record + review supersession."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.inv = _demo_inventory()
+        cls.report = emit_report.emit(cls.inv)
+
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(argv)
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 0
+        return code, out.getvalue(), err.getvalue()
+
+    def test_block_shape(self):
+        ev = self.inv["evidence"]
+        self.assertEqual(ev["method"], EVIDENCE_METHOD_STATIC)
+        self.assertEqual(ev["coverage"]["filesScanned"], 12)
+        self.assertEqual(ev["coverage"]["filesSkipped"], 1)
+        self.assertEqual(ev["coverage"]["skippedExtensions"], {"md": 1})
+        self.assertEqual(len(ev["limitations"]), 4)
+        self.assertEqual(ev["collectedAt"], "2026-12-23T00:00:00Z")
+        # the fingerprint is the CBOM serial fingerprint (same content)
+        cbom = emit_cdx.emit(self.inv, "1.7")
+        self.assertEqual(cbom["serialNumber"],
+                         "urn:uuid:" + ev["fingerprint"])
+
+    def test_semgrep_method_detected(self):
+        import tempfile
+        sg = {"results": [{
+            "check_id": "cypqcready-rsa-usage",
+            "path": "src/service.py",
+            "start": {"line": 7},
+            "extra": {
+                "severity": "WARNING",
+                "lines": "return RSA.generate(2048)",
+                "metadata": {"cypqcready": {
+                    "ruleId": "cypqcready-rsa-usage",
+                    "severity": "medium",
+                    "label": "RSA usage",
+                    "algorithm": "RSA-2048",
+                    "category": "shor",
+                    "recommendation": "Migrate to ML-KEM.",
+                    "phase": 2,
+                }},
+            },
+        }]}
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            json.dump(sg, fh)
+            path = fh.name
+        try:
+            with tempfile_out() as tmp:
+                code, _, err = self.run_cli([
+                    "import-semgrep", path, "--format", "json",
+                    "--out", str(tmp), "--now", "2026-12-23T00:00:00Z"])
+                self.assertEqual(code, 0)
+                inv = json.loads(Path(tmp).read_text())
+        finally:
+            Path(path).unlink()
+        self.assertEqual(inv["evidence"]["method"],
+                         EVIDENCE_METHOD_SEMGREP)
+
+    def test_report_section(self):
+        self.assertIn("## Scan evidence (PACT activity 4.1 / 6.1)",
+                      self.report)
+        self.assertIn("- Method: static analysis (regex rules over source "
+                      "and configuration files)", self.report)
+        self.assertIn("- Collected: 2026-12-23T00:00:00Z · fingerprint: ",
+                      self.report)
+        self.assertIn("skipped extensions: md (1)", self.report)
+        self.assertEqual(self.report.count("  - "), 4)
+        self.assertIn("- Supersession: a newer scan of the same target "
+                      "supersedes this record", self.report)
+
+    def test_cbom_evidence_annotations(self):
+        cbom = emit_cdx.emit(self.inv, "1.7")
+        props = {p["name"]: p["value"] for p in
+                 cbom["metadata"]["component"]["properties"]}
+        self.assertEqual(props["cypqcready:pact:evidenceMethod"],
+                         EVIDENCE_METHOD_STATIC)
+        self.assertEqual(props["cypqcready:pact:evidenceCollected"],
+                         "2026-12-23T00:00:00Z")
+        self.assertEqual(props["cypqcready:pact:evidenceFingerprint"],
+                         self.inv["evidence"]["fingerprint"])
+
+    def test_review_supersession_line(self):
+        with tempfile_out() as prev, tempfile_out() as curr:
+            self.run_cli([
+                "scan", str(DEMO), "--format", "cbom", "--out", str(prev),
+                "--now", "2026-09-01T00:00:00Z"])
+            self.run_cli([
+                "scan", str(DEMO), "--format", "cbom", "--out", str(curr),
+                "--now", "2026-12-23T00:00:00Z"])
+            code, out, _ = self.run_cli([
+                "review", "--previous", str(prev), "--current", str(curr),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0)
+            self.assertIn("- evidence: previous `", out)
+            self.assertIn(") superseded by current `", out)
+            self.assertIn("(2026-09-01T00:00:00Z)", out)
+            self.assertIn("(2026-12-23T00:00:00Z)", out)
+
+    def test_review_without_evidence_records(self):
+        # Old-style CBOMs (pre-Phase-E documents carry no evidence
+        # annotations): the line degrades deterministically instead of
+        # crashing or inventing fingerprints.
+        with tempfile_out() as prev, tempfile_out() as curr:
+            for target, now in ((prev, "2026-09-01T00:00:00Z"),
+                                (curr, "2026-12-23T00:00:00Z")):
+                self.run_cli([
+                    "scan", str(DEMO), "--format", "cbom", "--out",
+                    str(target), "--now", now])
+            for path in (prev, curr):
+                doc = json.loads(Path(path).read_text())
+                comp = doc["metadata"]["component"]
+                comp["properties"] = [
+                    p for p in comp["properties"]
+                    if not p["name"].startswith("cypqcready:pact:evidence")]
+                Path(path).write_text(json.dumps(doc), encoding="utf-8")
+            code, out, _ = self.run_cli([
+                "review", "--previous", str(prev), "--current", str(curr),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0)
+            self.assertIn("no evidence record in one or both documents",
+                          out)
+
+
+class TestPactCoreExport(unittest.TestCase):
+    """Plan Phase F: urn:pact:core:1.0-shaped export. The structural
+    contract below is hand-rolled (stdlib-only, hermetic); when the
+    optional jsonschema test dependency AND the local (gitignored) PACT
+    companion copy are both available, the full official schema runs too
+    (see TestPactCoreSchemaValidation)."""
+
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(argv)
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 0
+        return code, out.getvalue(), err.getvalue()
+
+    @classmethod
+    def setUpClass(cls):
+        cls.programme = json.loads(EXAMPLE_PROGRAMME.read_text())
+        cls.inv = _demo_inventory(cls.programme)
+        cls.doc = emit_pactcore.emit(cls.inv)
+        cls.inv_plain = _demo_inventory()
+        cls.doc_plain = emit_pactcore.emit(cls.inv_plain)
+
+    def _ids(self, family):
+        return [rec["id"] for rec in self.doc[family]]
+
+    def test_header(self):
+        self.assertEqual(self.doc["$schema"], "urn:pact:core:1.0")
+        self.assertEqual(self.doc["schema_version"], "1.0")
+        self.assertEqual(self.doc["dataset_id"], "payment-platform-example")
+        self.assertEqual(self.doc["provenance"], "fictional")
+        self.assertIn("scanner evidence only", self.doc["description"])
+
+    def test_required_fields_per_family(self):
+        required = {
+            "programme": ["id", "title", "institution", "owner_ref",
+                          "scope", "governance", "review"],
+            "parties": ["id", "title", "kind"],
+            "estates": ["id", "title", "owner_ref", "scope"],
+            "outcomes": ["id", "title", "owner_ref", "protection",
+                         "consequences"],
+            "uses": ["id", "title", "estate_ref", "outcome_refs",
+                     "purpose", "scope"],
+            "dependencies": ["id", "title", "use_refs", "controller_ref",
+                             "internal_owner_ref", "required_capability"],
+            "components": ["id", "title", "kind", "crypto"],
+            "occurrences": ["id", "title", "asset_ref", "host_state_ref",
+                            "role", "location", "attribution",
+                            "assertions"],
+            "evidence": ["id", "title", "source", "collected_at",
+                         "period_start", "period_end", "method",
+                         "subject_refs", "coverage", "limitations",
+                         "content"],
+            "issues": ["id", "title", "kind", "opened_at", "owner_ref",
+                       "subject_refs", "description", "evidence_refs",
+                       "response_work_refs", "due"],
+        }
+        source_required = ["name", "owner_ref", "document_id", "version",
+                           "refresh", "confidence_basis"]
+        state_required = ["id", "title", "instance", "recorded_at",
+                          "context", "configuration"]
+        assertion_required = ["id", "kind", "result", "evidence_refs",
+                              "rationale"]
+        for family, fields in required.items():
+            if family == "issues":
+                continue  # deliberately not exported (see below)
+            if family == "programme":
+                recs = [self.doc["programme"]]
+            else:
+                recs = self.doc[family]
+            for rec in recs:
+                for field in fields:
+                    self.assertIn(field, rec,
+                                  f"{family}: missing {field}")
+        for rec in self.doc["evidence"]:
+            for field in source_required:
+                self.assertIn(field, rec["source"])
+        for comp in self.doc["components"]:
+            self.assertIn(comp["crypto"]["asset_type"],
+                          ("algorithm", "protocol", "certificate",
+                           "related_crypto_material"))
+            for state in comp["states"]:
+                for field in state_required:
+                    self.assertIn(field, state)
+        for occ in self.doc["occurrences"]:
+            self.assertEqual(occ["attribution"], "proposed")
+            for assertion in occ["assertions"]:
+                for field in assertion_required:
+                    self.assertIn(field, assertion)
+
+    def test_issues_deliberately_absent(self):
+        # The PACT Core issue model requires accept-decision and
+        # criterion links for kind "exception" (schema allOf + R10);
+        # this tool does not model decisions, so the register is
+        # summarised in the description instead of being invented.
+        self.assertNotIn("issues", self.doc)
+        self.assertIn("accepted exception(s)", self.doc["description"])
+        self.assertIn("not exported as PACT Core issues",
+                      self.doc["description"])
+
+    def test_id_uniqueness_and_refs(self):
+        all_ids: list = [self.doc["programme"]["id"]]
+        for family in ("parties", "estates", "outcomes", "uses",
+                       "dependencies", "components", "occurrences",
+                       "evidence"):
+            all_ids.extend(self._ids(family))
+        for comp in self.doc["components"]:
+            all_ids.extend(state["id"] for state in comp["states"])
+        for occ in self.doc["occurrences"]:
+            all_ids.extend(a["id"] for a in occ["assertions"])
+        self.assertEqual(len(all_ids), len(set(all_ids)),
+                         "dataset-wide IDs must be unique")
+        id_set = set(all_ids)
+        # every *_ref / *_refs points at an emitted id
+        for est in self.doc["estates"]:
+            self.assertIn(est["owner_ref"], id_set)
+        for use in self.doc["uses"]:
+            self.assertIn(use["estate_ref"], id_set)
+            for ref in use["outcome_refs"]:
+                self.assertIn(ref, id_set)
+        for dep in self.doc["dependencies"]:
+            self.assertIn(dep["controller_ref"], id_set)
+            self.assertIn(dep["internal_owner_ref"], id_set)
+            for ref in dep["use_refs"]:
+                self.assertIn(ref, id_set)
+            for field in ("required_by", "supplier_forecast_by",
+                          "supplier_committed_by"):
+                if field in dep:
+                    self.assertIsInstance(dep[field], str)
+        for occ in self.doc["occurrences"]:
+            self.assertIn(occ["asset_ref"], id_set)
+            self.assertIn(occ["host_state_ref"], id_set)
+            for ref in occ["assertions"][0]["evidence_refs"]:
+                self.assertIn(ref, id_set)
+        for rec in self.doc["evidence"]:
+            self.assertIn(rec["source"]["owner_ref"], id_set)
+            for ref in rec["subject_refs"]:
+                self.assertIn(ref, id_set)
+
+    def test_parties_synthesized_from_owners(self):
+        titles = {p["title"] for p in self.doc["parties"]}
+        self.assertIn("Payments platform team", titles)
+        self.assertIn("Acme Payments GmbH (payment provider)", titles)
+        self.assertIn("cypqcready (automated scanner)", titles)
+        # the exception owner is deliberately absent: issues are not
+        # exported, so the party is never synthesized (no orphan refs)
+        self.assertNotIn("Infrastructure team", titles)
+        kinds = {p["id"]: p["kind"] for p in self.doc["parties"]}
+        self.assertEqual(kinds["party-cypqcready"], "organisation")
+
+    def test_occurrences_cover_every_finding(self):
+        self.assertEqual(len(self.doc["occurrences"]),
+                         len(self.inv["findings"]))
+
+    def test_dependency_dates_absent_not_null(self):
+        dep = self.doc["dependencies"][0]
+        self.assertEqual(dep["required_by"], "2027-03-31")
+        self.assertEqual(dep["supplier_forecast_by"], "2027-04-15")
+        self.assertNotIn("supplier_committed_by", dep)
+
+    def test_programme_less_export_minimal_and_valid_shape(self):
+        from cypqcready.util import slugify
+        expected_id = "cypqcready-" + slugify(str(DEMO))
+        self.assertEqual(self.doc_plain["dataset_id"], expected_id)
+        self.assertEqual(self.doc_plain["estates"], [])
+        self.assertEqual(self.doc_plain["uses"], [])
+        self.assertEqual(self.doc_plain["parties"][0]["id"],
+                         "party-cypqcready")
+        self.assertEqual(len(self.doc_plain["occurrences"]),
+                         len(self.inv_plain["findings"]))
+
+    def test_deterministic(self):
+        self.assertEqual(emit_pactcore.emit(self.inv),
+                         emit_pactcore.emit(self.inv))
+
+    def test_cli_pact_core_format(self):
+        with tempfile_out() as tmp:
+            code, _, err = self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "pact-core", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0, err)
+            doc = json.loads(Path(tmp).read_text())
+        self.assertEqual(doc["$schema"], "urn:pact:core:1.0")
+        self.assertEqual(doc["dataset_id"], "payment-platform-example")
+
+    def test_console_export_button_wired(self):
+        # The mirror emitter exists and matches (JS parity asserted in
+        # e2e); here we only guard that the Python format is registered.
+        from cypqcready.cli import FORMATS, _output_filename
+        self.assertIn("pact-core", FORMATS)
+        self.assertEqual(_output_filename("pact-core", "1.7"),
+                         "cypqcready.pact-core.json")
+
+
+class TestPactCoreSchemaValidation(unittest.TestCase):
+    """Full-schema validation — runs only when BOTH the optional
+    jsonschema test dependency and the local (gitignored) PACT companion
+    copy are available. Skipped cleanly otherwise (hermeticity)."""
+
+    def setUp(self):
+        self.jsonschema = pytest.importorskip("jsonschema")
+        schema_path = (Path(__file__).resolve().parents[2] /
+                       "references" / "Machine-readable_Manual" /
+                       "PACT_Digital_Companion_v1_0.schema.json")
+        if not schema_path.is_file():
+            self.skipTest("local PACT companion copy not present")
+        wrapped = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.schema = wrapped["$defs"]["core_dataset_schema"]
+
+    def test_schema_valid_with_and_without_programme(self):
+        programme = json.loads(EXAMPLE_PROGRAMME.read_text())
+        inv = _demo_inventory(programme)
+        inv_plain = _demo_inventory()
+        self.jsonschema.validate(emit_pactcore.emit(inv), self.schema)
+        self.jsonschema.validate(emit_pactcore.emit(inv_plain), self.schema)
 
 
 class TestSelftestIntegrity(unittest.TestCase):

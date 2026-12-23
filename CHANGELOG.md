@@ -85,6 +85,42 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   in outputs; the gate evaluates at run time. Byte-parity extended
   (e2e programme parity covers the register).
 
+- **PACT evidence record + supersession (plan Phase E).** Every scan now
+  carries a formal, dated evidence record — method (static regex vs
+  semgrep import, auto-detected), coverage (files scanned/skipped,
+  skipped extensions, binaries), the four standing limitations of static
+  analysis, collection time, and a content fingerprint (the same
+  fingerprint the CBOM serial uses) — independent of any programme
+  file. It surfaces as a "Scan evidence" report section and as
+  `cypqcready:pact:evidence{Method,Collected,Fingerprint}` properties on
+  every CBOM target component. `cypqcready review` reads those
+  annotations and dates the supersession: "previous `<fp>` (collected)
+  superseded by current `<fp>` (collected)", degrading deterministically
+  for pre-Phase-E documents. Byte-parity extended (e2e parity covers the
+  record and annotations).
+
+- **PACT Core 1.0 export (plan Phase F, capstone).** New
+  `cypqcready scan --format pact-core` (console Export tab too) emits a
+  `urn:pact:core:1.0`-shaped dataset: the programme record, parties
+  synthesized one-per-distinct-owner-string (roles reflect where each
+  appears; the scanner is its own organisation party), estates /
+  outcomes / uses / dependencies from the programme file, every crypto
+  asset as a component with typed `crypto` details (algorithm /
+  protocol / certificate / related_crypto_material) and one recorded
+  state, and every finding as an occurrence with a `present` assertion
+  backed by the scan evidence record. Occurrence attribution is always
+  `proposed` — static analysis never claims confirmed runtime
+  behaviour; unknown required strings are explicit `Not recorded`.
+  Accepted exceptions are summarised in the dataset description instead
+  of being exported as issues, and dependency update logs stay out of
+  the export: the PACT Core issue/readiness models require
+  accept-decision, criterion and evidence links this tool deliberately
+  does not model (verified against the published schema's conditional
+  requirements and semantic rule R10). Byte-parity extended (e2e
+  programme parity covers the export); the emitted dataset validates
+  against the published model in CI when the local reference copy and
+  the optional `jsonschema` test dependency are available.
+
 ### Changed
 
 - **Console UI simplified to a one-page layout** (sbomplay-style): the
