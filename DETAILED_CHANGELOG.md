@@ -326,6 +326,79 @@ contingency value).
 
 ---
 
+## 2026-12-23 — PACT exception register in the gates (plan Phase D)
+
+**Summary:** Implemented Phase D of `docs/pact-plan.md`: accepted
+departures declared in the programme file become mechanical policy —
+`--fail-on` suppresses only findings covered by an *active* exception
+(dated, not yet expired), the quarterly review fails when exceptions
+expired between scans, and the register surfaces in the inventory, the
+report, and CBOM annotations. Decision references are free-text pointers
+into the organisation's own governance records — the tool emits evidence,
+never authority.
+
+**How:**
+- `pact.py`: `exceptions` added to the schema (`EXCEPTION_KEYS`; scope
+  reuses the use-match dimension semantics via the extracted
+  `_constrained_match`; ≥1 dimension required; `expiresAt` real-calendar
+  date; IDs claim the shared dataset-wide namespace). New helpers:
+  `exception_covers`, `exception_status` (active/expired/undated —
+  boundary: expiring today is active; invalid dates are undated, never
+  active), `gate_partition` (breaches vs suppressed at a severity
+  threshold, run-time date), `_active_exceptions`/`_active_coverage_map`/
+  `_asset_covering_ids` (per-asset full-coverage ids; assets without
+  findings never covered), `_exceptions_block` (register grouped by
+  status with per-exception finding/asset counts and normalised scope),
+  `_scope_echo`. `build_pact_block` gains a `today` parameter (scan date
+  for the recorded status) and per-asset `exceptions` in the block.
+- `engine.py`/`core.js`: `build_pact_block`/`pactBuildBlock` called with
+  the scan date (`now_iso[:10]` / `nowIso.slice(0, 10)`).
+- `cli.py`: `_gate_check` (shared by scan + import-semgrep) replaces the
+  inline gate — programme-aware partition, stderr messages report
+  suppressed counts ("all N … covered by active exceptions — passing");
+  `cmd_review` reads the CBOM target properties
+  (`cypqcready:pact:exceptions{Active,Expired,Undated}`,
+  `…ExpiredIds` via new `_target_props`/`_int_prop`), reports the
+  register, and adds a regression when the expired count increases
+  (naming the ids).
+- `emit_cdx.py`/`core.js`: `cypqcready:pact:exception` on fully covered
+  assets; target count properties + `exceptionsExpiredIds` when
+  non-empty. `emit_report.py`/`core.js`: Exceptions table (scope as
+  `rules: … · paths: …`, owner, expiry, status, counts).
+- `examples/pact-programme.example.json`: `exc-ssh-legacy-kex` (CQR-SSH-KEX
+  on config/sshd_config, expires 2027-06-30) → active as of the scan
+  date; covers 3 findings / 1 asset (FFDH-1024); `--fail-on high`
+  suppresses exactly that finding (56 breaches + 1 suppressed).
+- Docs: `docs/pact-companion.md` exception format, register behaviour,
+  gate/review effects.
+- Tests: `test_pact.py` 54 → 68 (validation incl. scope/namespace/
+  unknown keys/bad dates; status semantics incl. today-boundary;
+  coverage AND-semantics; gate partition active/expired/undated; block
+  counts on the example programme; no-exceptions → null; CLI: blanket
+  exception passes the gate with message, expired/undated still exit 2,
+  partial-suppression stderr line, report table row, CBOM annotations,
+  review regression 0→1 naming the id + non-regression with both active).
+- e2e: programme parity (full-document byte equality) now exercises the
+  register; surfaced-data assertions for the report table, target counts
+  and asset property. One parity bug caught during development: the JS
+  CBOM mirror lacked the `cypqcready:pact:exception` property push
+  (Python had it) — caught by the ad-hoc parity walk, fixed, parity
+  green.
+
+**Commands run:** `PYTHONPATH=cli python3 -m pytest cli/tests -q`;
+`PYTHONPATH=cli .venv-qa/bin/python -m pytest tests/e2e -q`; JS↔Python
+parity walk before tests; aidc-scan.
+
+**Verification:** pre-completion checklist self-review — suppression
+requires an active exception (expired/undated re-flag asserted);
+register status in outputs uses the scan date while the gate uses run
+time (documented in the module docstring and asserted by the
+active/expired tests); intent statements in CHANGELOG/companion guide
+match the diff.
+
+---
+
+
 
 
 ## 2026-12-22 — ci: every push was red — `build` namespace-shadowing in TestDistribution

@@ -747,8 +747,10 @@ class Engine:
             # PACT programme context (docs/pact-plan.md Phase B): summary
             # block when a programme file is loaded, null otherwise. Both
             # engines build it identically so emitters stay pure functions
-            # of the inventory.
-            "pact": _pact.build_pact_block(programme, findings, assets)
+            # of the inventory. Exception status is recorded as of the
+            # scan date; the CI gate evaluates at its own run time.
+            "pact": _pact.build_pact_block(programme, findings, assets,
+                                           today=now_iso[:10])
             if programme else None,
         }
 

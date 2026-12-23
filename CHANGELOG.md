@@ -68,6 +68,23 @@ right heading. Record the blow-by-blow detail (commands, diffs, reasoning) in
   order). Byte-parity extended (e2e programme parity covers the timing
   path); example programme now exercises the full timing format.
 
+- **PACT exception register in the gates (plan Phase D).** Programme file
+  `exceptions` declare accepted departures (scope by rule ids and/or
+  paths, owner, safeguards, expiry, free-text decision reference into
+  your own governance records). `--fail-on` honours only *active*
+  exceptions — expired or undated ones always re-flag — and the stderr
+  policy line reports suppressed counts; the quarterly `review` reports
+  the register from the CBOMs and fails (exit 2) when exceptions expired
+  since the previous review. The inventory `pact` block carries the
+  register grouped by status with covered finding/asset counts and
+  per-asset active-exception ids; the report gains an Exceptions table;
+  CBOM components fully covered by an active exception gain
+  `cypqcready:pact:exception` and the target gains
+  `cypqcready:pact:exceptions{Active,Expired,Undated}`
+  (`…ExpiredIds` when non-empty). Status is recorded as of the scan date
+  in outputs; the gate evaluates at run time. Byte-parity extended
+  (e2e programme parity covers the register).
+
 ### Changed
 
 - **Console UI simplified to a one-page layout** (sbomplay-style): the

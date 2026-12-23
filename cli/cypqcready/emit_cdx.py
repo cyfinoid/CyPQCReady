@@ -120,7 +120,9 @@ def _asset_description(asset: dict) -> str:
 def _pact_properties(asset: dict, per_asset: dict) -> list[dict]:
     """cypqcready:pact:* properties for an attributed asset (plan Phase B).
     Empty when the asset has no attribution — unmatched findings stay
-    unassigned, they are never guessed onto an estate."""
+    unassigned, they are never guessed onto an estate. `exception` lists
+    active accepted departures covering every finding of the asset
+    (plan Phase D)."""
     att = per_asset.get(asset["id"])
     if not att:
         return []
@@ -134,6 +136,9 @@ def _pact_properties(asset: dict, per_asset: dict) -> list[dict]:
     if att["outcomes"]:
         props.append({"name": "cypqcready:pact:outcomes",
                       "value": ", ".join(att["outcomes"])})
+    if att.get("exceptions"):
+        props.append({"name": "cypqcready:pact:exception",
+                      "value": ", ".join(att["exceptions"])})
     return props
 
 
@@ -322,6 +327,16 @@ def _target_component(inventory: dict) -> dict:
         if threat:
             props.append({"name": "cypqcready:pact:threatScenarioDate",
                           "value": threat})
+        exc_block = pact_block.get("exceptions")
+        if exc_block:
+            for key in ("active", "expired", "undated"):
+                props.append({"name": f"cypqcready:pact:exceptions{key.capitalize()}",  # noqa: E501
+                              "value": str(len(exc_block[key]))})
+            expired_ids = [e["id"] for e in exc_block["expired"]
+                           if e.get("id") is not None]
+            if expired_ids:
+                props.append({"name": "cypqcready:pact:exceptionsExpiredIds",  # noqa: E501
+                              "value": ", ".join(expired_ids)})
     comp = {
         "type": "application",
         "bom-ref": "cqr:target",

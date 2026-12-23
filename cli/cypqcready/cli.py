@@ -209,6 +209,38 @@ def _emit_outputs(args, inventory: dict) -> list[tuple[str, str]]:
     return outputs
 
 
+def _gate_check(args, findings: list[dict],
+                programme: dict | None) -> int:
+    """--fail-on policy gate (exit 2). With a programme, findings covered
+    by an ACTIVE exception (owner + expiry in the programme register) do
+    not breach; expired or undated exceptions always re-flag (plan Phase
+    D). The gate evaluates at run time."""
+    if not args.fail_on:
+        return 0
+    threshold = SEV_RANK[args.fail_on]
+    today = _dt.date.today().isoformat()
+    if programme:
+        breaches, suppressed = _pact.gate_partition(
+            findings, programme, threshold, today)
+    else:
+        breaches = [f for f in findings
+                    if SEV_RANK.get(f["severity"], 9) <= threshold]
+        suppressed = []
+    if breaches:
+        msg = (f"policy: {len(breaches)} finding(s) at or above "
+               f"'{args.fail_on}' — failing (exit 2)")
+        if suppressed:
+            msg += (f"; {len(suppressed)} covered by active exceptions "
+                    f"(programme register)")
+        print(msg, file=sys.stderr)
+        return 2
+    if suppressed:
+        print(f"policy: all {len(suppressed)} finding(s) at or above "
+              f"'{args.fail_on}' covered by active exceptions — passing",
+              file=sys.stderr)
+    return 0
+
+
 def cmd_scan(args) -> int:
     engine = _build_engine()
     target = pathlib.Path(args.path)
@@ -247,15 +279,7 @@ def cmd_scan(args) -> int:
     # (stdout carries exactly the requested formats; summaries go to stderr
     #  only via policy messages)
 
-    if args.fail_on:
-        threshold = SEV_RANK[args.fail_on]
-        breaches = [f for f in findings
-                    if SEV_RANK.get(f["severity"], 9) <= threshold]
-        if breaches:
-            print(f"policy: {len(breaches)} finding(s) at or above "
-                  f"'{args.fail_on}' — failing (exit 2)", file=sys.stderr)
-            return 2
-    return 0
+    return _gate_check(args, findings, programme)
 
 
 def cmd_import_semgrep(args) -> int:
@@ -295,13 +319,7 @@ def cmd_import_semgrep(args) -> int:
                     inventory, fmt, args.cdx,
                     getattr(args, 'qbom_meta_loaded', None)))
     if args.fail_on:
-        threshold = SEV_RANK[args.fail_on]
-        breaches = [f for f in inventory["findings"]
-                    if SEV_RANK.get(f["severity"], 9) <= threshold]
-        if breaches:
-            print(f"policy: {len(breaches)} finding(s) at or above "
-                  f"'{args.fail_on}' — failing (exit 2)", file=sys.stderr)
-            return 2
+        return _gate_check(args, inventory["findings"], programme)
     return 0
 
 
@@ -428,6 +446,19 @@ def _load_cbom(path: str) -> tuple[dict | None, str | None]:
     return doc, None
 
 
+def _target_props(doc: dict) -> dict[str, str]:
+    comp = (doc.get("metadata") or {}).get("component") or {}
+    return {p.get("name"): str(p.get("value", ""))
+            for p in comp.get("properties") or []}
+
+
+def _int_prop(props: dict[str, str], name: str) -> int:
+    try:
+        return int(props.get(name, "0") or "0")
+    except ValueError:
+        return 0
+
+
 def cmd_review(args) -> int:
     """CERT-In 8.4.2.8 / 7.1.15: quarterly review gate. Diff two CBOMs,
     report drift and days-to-IR-8547-deadline; exit 2 on regressions."""
@@ -505,6 +536,31 @@ def cmd_review(args) -> int:
         lines.append("_No assets carry an IR 8547 disallow deadline._")
     lines.append("")
 
+    # Exception register drift (plan Phase D): flag exceptions that
+    # expired since the previous review. Counts come from the CBOMs'
+    # target component properties (emitted when a programme is loaded).
+    prev_props, curr_props = _target_props(previous), _target_props(current)
+    prev_expired = _int_prop(prev_props, "cypqcready:pact:exceptionsExpired")
+    curr_expired = _int_prop(curr_props, "cypqcready:pact:exceptionsExpired")
+    curr_active = _int_prop(curr_props, "cypqcready:pact:exceptionsActive")
+    curr_undated = _int_prop(curr_props, "cypqcready:pact:exceptionsUndated")
+    expired_ids_raw = curr_props.get(
+        "cypqcready:pact:exceptionsExpiredIds", "")
+    expired_ids = [x.strip() for x in expired_ids_raw.split(",")
+                   if x.strip()] if expired_ids_raw else []
+    lines.append("## Exception register (current CBOM)")
+    lines.append("")
+    if curr_props.get("cypqcready:pact:exceptionsActive") is not None:
+        lines.append(f"- active: {curr_active} · expired: {curr_expired} · "
+                     f"undated: {curr_undated}")
+        if expired_ids:
+            lines.append(f"- expired since this scan: "
+                         f"{', '.join(expired_ids)}")
+    else:
+        lines.append("_No exception register in this CBOM (no programme "
+                     "loaded)._")
+    lines.append("")
+
     regressions = []
     for r in added:
         info = curr[r]
@@ -520,6 +576,10 @@ def cmd_review(args) -> int:
             regressions.append(f"status regression: {after['name']} "
                                f"{before['status'] or '-'} → "
                                f"{after['status'] or '-'}")
+    if curr_expired > prev_expired:
+        detail = (f" ({', '.join(expired_ids)})" if expired_ids else "")
+        regressions.append(f"exceptions expired since previous review: "
+                           f"{prev_expired} → {curr_expired}{detail}")
     if regressions:
         lines.append(f"## Regressions ({len(regressions)})")
         lines.append("")

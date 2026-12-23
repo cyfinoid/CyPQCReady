@@ -472,6 +472,13 @@ class TestDeepParity:
         assert "## PACT programme context" in py["report"]
         assert "| +15d |" in py["report"]
         assert "*Required start: 2030-05-05" in py["report"]
+        # exceptions (plan Phase D): register, target counts, asset property
+        assert "### Exceptions" in py["report"]
+        assert any(p["name"] == "cypqcready:pact:exceptionsActive"
+                   for p in py["cdx17"]["metadata"]["component"]["properties"])
+        assert any(p["name"] == "cypqcready:pact:exception"
+                   for c in py["cdx17"]["components"]
+                   for p in c["properties"])
 
 
 class TestGithubLoader:

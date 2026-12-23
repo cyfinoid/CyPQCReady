@@ -198,6 +198,34 @@ def _pact_programme_section(inventory: dict) -> list[str]:
                 f"| {dep['supplierCommittedBy'] or '—'} "
                 f"| {lag_disp} |")
         lines.append("")
+    exc_block = pact.get("exceptions")
+    if exc_block:
+        lines.append("### Exceptions")
+        lines.append("")
+        lines.append("Accepted departures; the decision reference points "
+                     "at your own governance records. Expired or undated "
+                     "exceptions do not suppress the CI gate.")
+        lines.append("")
+        lines.append("| Exception | Owner | Scope | Expires | Status | "
+                     "Findings | Assets |")
+        lines.append("|---|---|---|---|---|---:|---:|")
+        for status in ("active", "expired", "undated"):
+            for exc in exc_block[status]:
+                scope = exc["scope"]
+                parts = []
+                if scope["ruleIds"]:
+                    parts.append("rules: " + ", ".join(scope["ruleIds"]))
+                if scope["paths"]:
+                    parts.append("paths: " + ", ".join(scope["paths"]))
+                scope_disp = " · ".join(parts) or "—"
+                lines.append(
+                    f"| {exc['title']} ({exc['id']}) "
+                    f"| {exc['owner'] or '—'} "
+                    f"| {scope_disp} "
+                    f"| {exc['expiresAt'] or '—'} "
+                    f"| {status} "
+                    f"| {exc['findings']} | {exc['assets']} |")
+        lines.append("")
     lines.append("Programme file format and examples: "
                  "docs/pact-companion.md · example: "
                  "examples/pact-programme.example.json.")

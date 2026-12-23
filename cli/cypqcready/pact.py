@@ -42,7 +42,7 @@ URGENCY_VALUES = ("critical", "high", "medium", "low")
 
 TOP_LEVEL_KEYS = {"$schema", "datasetId", "title", "provenance",
                   "classification", "estates", "outcomes", "uses",
-                  "dependencies", "timing"}
+                  "dependencies", "timing", "exceptions"}
 ESTATE_KEYS = {"id", "title", "owner", "scope", "exclusions"}
 OUTCOME_KEYS = {"id", "title", "owner", "protection", "consequences",
                 "protectionPeriod"}
@@ -56,6 +56,9 @@ TIMING_KEYS = {"migrationDays", "contingencyDays", "threatScenarioDate",
                "phases"}
 PHASE_TIMING_KEYS = {"migrationDays", "contingencyDays", "urgency"}
 VALID_PHASE_KEYS = {"0", "1", "2", "3", "4"}
+EXCEPTION_KEYS = {"id", "title", "scope", "owner", "safeguards",
+                  "expiresAt", "decisionRef"}
+EXCEPTION_STATUS_VALUES = ("active", "expired", "undated")
 
 
 class ProgrammeError(ValueError):
@@ -307,6 +310,58 @@ def validate_programme(data: object) -> list[str]:
                         issues.append(f"{uwhere}.rationale: must be a "
                                       f"non-empty string when set")
 
+    exceptions = data.get("exceptions") or []
+    if data.get("exceptions") is not None and \
+            not isinstance(data.get("exceptions"), list):
+        issues.append("exceptions: must be an array")
+    for i, exc in enumerate(exceptions):
+        where = f"exceptions[{i}]"
+        _check_record_common(exc, where, issues)
+        if not isinstance(exc, dict):
+            continue
+        claim(exc.get("id"), where)
+        unknown_e = set(exc) - EXCEPTION_KEYS
+        if unknown_e:
+            issues.append(f"{where}: unknown keys {sorted(unknown_e)}")
+        scope = exc.get("scope")
+        if not isinstance(scope, dict):
+            issues.append(f"{where}.scope: must be an object with "
+                          f"ruleIds and/or paths")
+        else:
+            unknown_s = set(scope) - MATCH_KEYS
+            if unknown_s:
+                issues.append(f"{where}.scope: unknown keys "
+                              f"{sorted(unknown_s)}")
+            paths = scope.get("paths") or []
+            rule_ids = scope.get("ruleIds") or []
+            if "paths" in scope and not _string_list(paths):
+                issues.append(f"{where}.scope.paths: must be an array of "
+                              f"non-empty strings")
+            if "ruleIds" in scope and not _string_list(rule_ids):
+                issues.append(f"{where}.scope.ruleIds: must be an array "
+                              f"of non-empty strings")
+            if not paths and not rule_ids:
+                issues.append(f"{where}.scope: needs at least one of "
+                              f"paths / ruleIds")
+            for pat in (paths if isinstance(paths, list) else []):
+                try:
+                    glob_to_regex(pat)
+                except re.error as e:
+                    issues.append(f"{where}.scope.paths: {pat!r} is not a "
+                                  f"valid glob ({e})")
+        if exc.get("owner") is not None and not _nonempty_string(exc["owner"]):
+            issues.append(f"{where}.owner: must be a non-empty string "
+                          f"when set")
+        if exc.get("safeguards") is not None and \
+                not _string_list(exc["safeguards"]):
+            issues.append(f"{where}.safeguards: must be an array of "
+                          f"non-empty strings")
+        _check_date(exc.get("expiresAt"), f"{where}.expiresAt", issues)
+        if exc.get("decisionRef") is not None and \
+                not _nonempty_string(exc["decisionRef"]):
+            issues.append(f"{where}.decisionRef: must be a non-empty "
+                          f"string when set")
+
     # ---- referential integrity (PACT record-check analogue)
     estate_ids = {e.get("id") for e in estates
                   if isinstance(e, dict) and isinstance(e.get("id"), str)}
@@ -377,15 +432,13 @@ def path_matches(patterns: list[str], path: str) -> bool:
     return any(glob_to_regex(p).match(path) for p in patterns)
 
 
-def use_matches_finding(use: dict, finding: dict) -> bool:
-    """A use with match rules claims a finding when the finding satisfies
-    every dimension the use constrains (paths and/or ruleIds); a use
-    without match rules is organisational context and claims nothing."""
-    match = use.get("match")
-    if not isinstance(match, dict):
-        return False
-    paths = match.get("paths") or []
-    rule_ids = match.get("ruleIds") or []
+def _constrained_match(rules: dict, finding: dict) -> bool:
+    """Shared dimension semantics for use match rules and exception
+    scopes: the subject satisfies every dimension that is constrained
+    (paths and/or ruleIds); a rule set constraining nothing matches
+    nothing."""
+    paths = rules.get("paths") or []
+    rule_ids = rules.get("ruleIds") or []
     if not paths and not rule_ids:
         return False
     if paths and not path_matches(paths, str(finding.get("file", ""))):
@@ -393,6 +446,69 @@ def use_matches_finding(use: dict, finding: dict) -> bool:
     if rule_ids and finding.get("ruleId") not in rule_ids:
         return False
     return True
+
+
+def use_matches_finding(use: dict, finding: dict) -> bool:
+    """A use with match rules claims a finding when the finding satisfies
+    every dimension the use constrains (paths and/or ruleIds); a use
+    without match rules is organisational context and claims nothing."""
+    match = use.get("match")
+    if not isinstance(match, dict):
+        return False
+    return _constrained_match(match, finding)
+
+
+def exception_covers(exc: dict, finding: dict) -> bool:
+    """An accepted exception covers a finding when the finding satisfies
+    its scope (same dimension semantics as use match rules)."""
+    scope = exc.get("scope")
+    if not isinstance(scope, dict):
+        return False
+    return _constrained_match(scope, finding)
+
+
+def exception_status(exc: dict, today: str) -> str:
+    """active = dated and not yet expired (expiresAt >= today);
+    expired = dated but past; undated = no expiry. Suppression requires
+    active — expired or undated exceptions always re-flag."""
+    expires = exc.get("expiresAt")
+    if not isinstance(expires, str) or not DATE_RE.match(expires):
+        return "undated"
+    if not _real_date(expires):
+        return "undated"
+    return "active" if expires >= today else "expired"
+
+
+def _real_date(value: str) -> bool:
+    try:
+        _dt.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+# ------------------------------------------------------------- CI gate
+
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3,
+                 "info": 4}
+
+
+def gate_partition(findings: list[dict], programme: dict, threshold: int,
+                   today: str) -> tuple[list[dict], list[dict]]:
+    """Split findings at/above the severity threshold into (breaches,
+    suppressed). Only ACTIVE exceptions suppress; expired or undated ones
+    re-flag. `today` is the policy reference date (the gate evaluates at
+    run time; the inventory block records status as of the scan date)."""
+    exceptions = _active_exceptions(programme, today)
+    breaches: list[dict] = []
+    suppressed: list[dict] = []
+    for f in findings:
+        rank = SEVERITY_RANK.get(f.get("severity"), 9)
+        if rank > threshold:
+            continue
+        covered = any(exception_covers(e, f) for e in exceptions)
+        (suppressed if covered else breaches).append(f)
+    return breaches, suppressed
 
 
 # --------------------------------------------------------------- attribution
@@ -503,8 +619,92 @@ def _timing_echo(timing: object) -> dict:
     }
 
 
+def _active_exceptions(programme: dict, today: str) -> list[dict]:
+    return [e for e in (programme.get("exceptions") or [])
+            if isinstance(e, dict)
+            and exception_status(e, today) == "active"]
+
+
+def _active_coverage_map(programme: dict, findings: list[dict],
+                         today: str) -> tuple[list[dict], dict]:
+    """(active exceptions, finding id -> active exception ids covering
+    it), exception/programme order preserved."""
+    exceptions = _active_exceptions(programme, today)
+    active_by_finding: dict[str, list] = {}
+    for f in findings:
+        ids = [e.get("id") for e in exceptions if exception_covers(e, f)]
+        if ids:
+            active_by_finding[f["id"]] = ids
+    return exceptions, active_by_finding
+
+
+def _asset_covering_ids(exceptions: list[dict],
+                        active_by_finding: dict[str, list],
+                        assets: list[dict]) -> dict[str, list]:
+    """asset id -> active exception ids covering EVERY finding of the
+    asset (assets without findings are never covered)."""
+    covering: dict[str, list] = {}
+    for a in assets:
+        fids = a.get("findingIds") or []
+        if not fids:
+            continue
+        ids = [e.get("id") for e in exceptions
+               if all(e.get("id") in active_by_finding.get(fid, [])
+                      for fid in fids)]
+        if ids:
+            covering[a["id"]] = ids
+    return covering
+
+
+def _exceptions_block(programme: dict, findings: list[dict],
+                      assets: list[dict], today: str) -> dict | None:
+    """Accepted-departure register (plan Phase D), grouped by status as of
+    `today`. Per-exception counts: findings covered by an ACTIVE
+    exception; assets fully covered by it (every finding). Expired or
+    undated exceptions stay listed — they never suppress."""
+    exceptions = [e for e in (programme.get("exceptions") or [])
+                  if isinstance(e, dict)]
+    if not exceptions:
+        return None
+    _, active_by_finding = _active_coverage_map(programme, findings, today)
+    covering_by_asset = _asset_covering_ids(
+        _active_exceptions(programme, today), active_by_finding, assets)
+    out: dict = {"active": [], "expired": [], "undated": []}
+    for exc in exceptions:
+        eid = exc.get("id")
+        status = exception_status(exc, today)
+        f_n = sum(1 for f in findings
+                  if eid in active_by_finding.get(f["id"], []))
+        a_n = sum(1 for a in assets
+                  if eid in covering_by_asset.get(a["id"], []))
+        out[status].append({
+            "id": eid,
+            "title": exc.get("title"),
+            "owner": exc.get("owner"),
+            "scope": _scope_echo(exc.get("scope")),
+            "safeguards": list(exc.get("safeguards") or []),
+            "expiresAt": exc.get("expiresAt"),
+            "decisionRef": exc.get("decisionRef"),
+            "findings": f_n,
+            "assets": a_n,
+        })
+    return out
+
+
+def _scope_echo(scope: object) -> dict:
+    """Normalised exception scope (mirrored in core.js)."""
+    if not isinstance(scope, dict):
+        return {"paths": [], "ruleIds": []}
+    paths = scope.get("paths")
+    rule_ids = scope.get("ruleIds")
+    return {
+        "paths": list(paths) if _string_list(paths) else [],
+        "ruleIds": list(rule_ids) if _string_list(rule_ids) else [],
+    }
+
+
 def build_pact_block(programme: dict, findings: list[dict],
-                     assets: list[dict]) -> dict:
+                     assets: list[dict], today: str | None = None) -> dict:
     """The inventory['pact'] block. Pure function of (programme, findings,
     assets) so both engines can emit it byte-identically."""
     by_finding = attribute_findings(programme, findings)
@@ -586,6 +786,11 @@ def build_pact_block(programme: dict, findings: list[dict],
 
     assigned = len(by_finding)
     unassigned_assets = sum(1 for a in assets if a["id"] not in per_asset)
+    active_exceptions, active_by_finding = _active_coverage_map(
+        programme, findings, today) if today else ((), {})
+    asset_covering = _asset_covering_ids(active_exceptions,
+                                         active_by_finding,
+                                         assets) if today else {}
     return {
         "programme": {
             "datasetId": programme.get("datasetId"),
@@ -606,14 +811,20 @@ def build_pact_block(programme: dict, findings: list[dict],
         # resolved required-start dates live on the roadmap phases.
         "timing": _timing_echo(programme.get("timing"))
         if programme.get("timing") is not None else None,
+        # Accepted-departure register (plan Phase D), status as of the
+        # scan date (the CI gate evaluates at its own run time).
+        "exceptions": _exceptions_block(programme, findings, assets,
+                                        today) if today else None,
         # Per-asset attribution (only assets with at least one attributed
         # finding, in asset order) so emitters read it without recomputing
-        # match rules.
+        # match rules. `exceptions` lists active accepted departures that
+        # cover every finding of the asset (plan Phase D).
         "assets": [
             {"id": a["id"],
              "estates": per_asset[a["id"]]["estates"],
              "uses": per_asset[a["id"]]["uses"],
-             "outcomes": per_asset[a["id"]]["outcomes"]}
+             "outcomes": per_asset[a["id"]]["outcomes"],
+             "exceptions": asset_covering.get(a["id"], [])}
             for a in assets if a["id"] in per_asset
         ],
     }

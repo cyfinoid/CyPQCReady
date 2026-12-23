@@ -790,8 +790,8 @@
       timeline: (this.registry && this.registry.ir8547Timeline) || [],
       vulndb: this.vulndb || { entries: [] },
       // PACT programme context (plan Phase B): mirror of engine.py.
-      pact: programme ? CQR.pactBuildBlock(programme, sorted, assets)
-        : null,
+      pact: programme ? CQR.pactBuildBlock(programme, sorted, assets,
+        nowIso.slice(0, 10)) : null,
     };
   };
 
@@ -1439,19 +1439,52 @@
     });
   };
 
-  CQR.pactUseMatches = function (use, finding) {
-    var match = use && use.match;
-    if (!match || typeof match !== "object") return false;
-    var paths = match.paths || [];
-    var ruleIds = match.ruleIds || [];
+  CQR.pactConstrainedMatch = function (rules, finding) {
+    // Shared dimension semantics for use match rules and exception
+    // scopes (mirror of pact._constrained_match): the subject satisfies
+    // every constrained dimension; a rule set constraining nothing
+    // matches nothing.
+    var paths = rules.paths || [];
+    var ruleIds = rules.ruleIds || [];
     if (!paths.length && !ruleIds.length) return false;
-    if (paths.length && !CQR.pactPathMatches(paths, String(finding.file || ""))) {
+    if (paths.length &&
+        !CQR.pactPathMatches(paths, String(finding.file || ""))) {
       return false;
     }
     if (ruleIds.length && ruleIds.indexOf(finding.ruleId) === -1) {
       return false;
     }
     return true;
+  };
+
+  CQR.pactUseMatches = function (use, finding) {
+    var match = use && use.match;
+    if (!match || typeof match !== "object") return false;
+    return CQR.pactConstrainedMatch(match, finding);
+  };
+
+  CQR.pactExceptionCovers = function (exc, finding) {
+    var scope = exc && exc.scope;
+    if (!scope || typeof scope !== "object") return false;
+    return CQR.pactConstrainedMatch(scope, finding);
+  };
+
+  CQR.pactExceptionStatus = function (exc, today) {
+    // Mirror of pact.exception_status: active = dated and not yet
+    // expired; expired = dated but past; undated = no expiry. Only
+    // active exceptions suppress the CI gate.
+    var expires = exc && exc.expiresAt;
+    if (typeof expires !== "string" || !CQR.pactValidDate(expires)) {
+      return "undated";
+    }
+    return expires >= today ? "active" : "expired";
+  };
+
+  CQR.pactActiveExceptions = function (programme, today) {
+    return ((programme && programme.exceptions) || []).filter(function (e) {
+      return e && typeof e === "object" &&
+        CQR.pactExceptionStatus(e, today) === "active";
+    });
   };
 
   CQR.pactAttributeFindings = function (programme, findings) {
@@ -1559,7 +1592,7 @@
     };
   };
 
-  CQR.pactBuildBlock = function (programme, findings, assets) {
+  CQR.pactBuildBlock = function (programme, findings, assets, today) {
     var byFinding = CQR.pactAttributeFindings(programme, findings);
     var perAsset = CQR.pactAssetAttributions(programme, assets, byFinding);
     function nn(v) { return v === undefined ? null : v; }
@@ -1631,12 +1664,80 @@
     var unassignedAssets = (assets || []).filter(function (a) {
       return !perAsset[a.id];
     }).length;
+    // Exceptions (plan Phase D), mirror of pact._exceptions_block /
+    // _asset_covering_ids. Status as of `today` (scan date); the CI gate
+    // evaluates at its own run time.
+    var rawExceptions = ((programme && programme.exceptions) || [])
+      .filter(function (e) { return e && typeof e === "object"; });
+    var activeExceptions = rawExceptions.filter(function (e) {
+      return CQR.pactExceptionStatus(e, today) === "active";
+    });
+    var activeByFinding = {};
+    if (today !== null && today !== undefined) {
+      findings.forEach(function (f) {
+        var ids = [];
+        activeExceptions.forEach(function (e) {
+          if (CQR.pactExceptionCovers(e, f)) ids.push(e.id);
+        });
+        if (ids.length) activeByFinding[f.id] = ids;
+      });
+    }
+    var coveringByAsset = {};
+    (assets || []).forEach(function (a) {
+      var fids = a.findingIds || [];
+      if (!fids.length) return;
+      var ids = [];
+      activeExceptions.forEach(function (e) {
+        var all = fids.every(function (fid) {
+          return (activeByFinding[fid] || []).indexOf(e.id) !== -1;
+        });
+        if (all) ids.push(e.id);
+      });
+      if (ids.length) coveringByAsset[a.id] = ids;
+    });
+    function scopeEcho(scope) {
+      function strList(v) {
+        return Array.isArray(v) && v.every(function (x) {
+          return typeof x === "string" && x.trim();
+        }) ? v.slice() : [];
+      }
+      if (!scope || typeof scope !== "object") {
+        return { paths: [], ruleIds: [] };
+      }
+      return { paths: strList(scope.paths),
+               ruleIds: strList(scope.ruleIds) };
+    }
+    var exceptionsOut = null;
+    if (rawExceptions.length && today !== null && today !== undefined) {
+      exceptionsOut = { active: [], expired: [], undated: [] };
+      rawExceptions.forEach(function (exc) {
+        var status = CQR.pactExceptionStatus(exc, today);
+        var fN = findings.filter(function (f) {
+          return (activeByFinding[f.id] || []).indexOf(exc.id) !== -1;
+        }).length;
+        var aN = (assets || []).filter(function (a) {
+          return (coveringByAsset[a.id] || []).indexOf(exc.id) !== -1;
+        }).length;
+        exceptionsOut[status].push({
+          id: exc.id === undefined ? null : exc.id,
+          title: exc.title === undefined ? null : exc.title,
+          owner: exc.owner === undefined ? null : exc.owner,
+          scope: scopeEcho(exc.scope),
+          safeguards: (exc.safeguards || []).slice(),
+          expiresAt: exc.expiresAt === undefined ? null : exc.expiresAt,
+          decisionRef: exc.decisionRef === undefined
+            ? null : exc.decisionRef,
+          findings: fN, assets: aN,
+        });
+      });
+    }
     var assetsOut = (assets || []).filter(function (a) {
       return !!perAsset[a.id];
     }).map(function (a) {
       var att = perAsset[a.id];
       return { id: a.id, estates: att.estates, uses: att.uses,
-        outcomes: att.outcomes };
+        outcomes: att.outcomes,
+        exceptions: (coveringByAsset[a.id] || []) };
     });
     return {
       programme: {
@@ -1658,6 +1759,7 @@
       timing: (programme && programme.timing !== null &&
         programme.timing !== undefined)
         ? CQR.pactTimingEcho(programme.timing) : null,
+      exceptions: exceptionsOut,
       assets: assetsOut,
     };
   };
@@ -1824,6 +1926,10 @@
           properties.push({ name: "cypqcready:pact:outcomes",
             value: pactAtt.outcomes.join(", ") });
         }
+        if (pactAtt.exceptions && pactAtt.exceptions.length) {
+          properties.push({ name: "cypqcready:pact:exception",
+            value: pactAtt.exceptions.join(", ") });
+        }
       }
       properties = properties.concat(extraProps);
 
@@ -1913,6 +2019,22 @@
           inventory.pact.timing.threatScenarioDate) {
         targetProps.push({ name: "cypqcready:pact:threatScenarioDate",
           value: inventory.pact.timing.threatScenarioDate });
+      }
+      var excBlock = inventory.pact.exceptions;
+      if (excBlock) {
+        ["active", "expired", "undated"].forEach(function (key) {
+          targetProps.push({
+            name: "cypqcready:pact:exceptions" +
+              key.charAt(0).toUpperCase() + key.slice(1),
+            value: String(excBlock[key].length) });
+        });
+        var expiredIds = excBlock.expired.map(function (e) {
+          return e.id;
+        }).filter(function (id) { return id !== null; });
+        if (expiredIds.length) {
+          targetProps.push({ name: "cypqcready:pact:exceptionsExpiredIds",
+            value: expiredIds.join(", ") });
+        }
       }
     }
     var targetComp = {
@@ -2731,6 +2853,16 @@
     var pact = inventory.pact;
     if (!pact || !pact.programme) return;
     var prog = pact.programme;
+    function scopeDisp(scope) {
+      var parts = [];
+      if (scope.ruleIds && scope.ruleIds.length) {
+        parts.push("rules: " + scope.ruleIds.join(", "));
+      }
+      if (scope.paths && scope.paths.length) {
+        parts.push("paths: " + scope.paths.join(", "));
+      }
+      return parts.join(" \u00b7 ") || "\u2014";
+    }
     L.push("## PACT programme context");
     L.push("");
     L.push("- Programme: " + prog.title + " (`" + prog.datasetId +
@@ -2780,6 +2912,26 @@
           (dep.requiredBy || "\u2014") + " | " +
           (dep.supplierForecastBy || "\u2014") + " | " +
           (dep.supplierCommittedBy || "\u2014") + " | " + lagDisp + " |");
+      });
+      L.push("");
+    }
+    var excBlock = pact.exceptions;
+    if (excBlock) {
+      L.push("### Exceptions");
+      L.push("");
+      L.push("Accepted departures; the decision reference points at " +
+        "your own governance records. Expired or undated exceptions " +
+        "do not suppress the CI gate.");
+      L.push("");
+      L.push("| Exception | Owner | Scope | Expires | Status | Findings | Assets |");
+      L.push("|---|---|---|---|---|---:|---:|");
+      ["active", "expired", "undated"].forEach(function (status) {
+        excBlock[status].forEach(function (exc) {
+          L.push("| " + exc.title + " (" + exc.id + ") | " +
+            (exc.owner || "\u2014") + " | " + scopeDisp(exc.scope) + " | " +
+            (exc.expiresAt || "\u2014") + " | " + status + " | " +
+            exc.findings + " | " + exc.assets + " |");
+        });
       });
       L.push("");
     }

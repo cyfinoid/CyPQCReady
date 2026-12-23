@@ -79,5 +79,22 @@
         }
       ]
     }
+  ],
+  "exceptions": [
+    {
+      "id": "exc-ssh-legacy-kex",
+      "title": "Legacy SSH key exchange on the isolated management subnet",
+      "scope": {
+        "ruleIds": ["CQR-SSH-KEX"],
+        "paths": ["config/sshd_config"]
+      },
+      "owner": "Infrastructure team",
+      "safeguards": [
+        "Isolated management subnet — no customer traffic",
+        "Jump-host MFA required for access"
+      ],
+      "expiresAt": "2027-06-30",
+      "decisionRef": "CRB-2026-114 (pointer into our own governance records)"
+    }
   ]
 }

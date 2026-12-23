@@ -78,9 +78,25 @@ exposure plus the dependency dates that drive timing.
       "constraints": ["No agreed delivery commitment yet."],
       "updates": [ { "at": "2026-12-22T10:00:00Z", "state": "unknown",
                      "rationale": "Forecast lands 15 days late." } ] }
+  ],
+  "exceptions": [                            // accepted departures (plan Phase D)
+    { "id": "exc-ssh-legacy-kex",
+      "title": "Legacy SSH key exchange on the isolated management subnet",
+      "scope": { "ruleIds": ["CQR-SSH-KEX"], "paths": ["config/sshd_config"] },
+      "owner": "Infrastructure team",
+      "safeguards": ["Isolated management subnet", "Jump-host MFA"],
+      "expiresAt": "2027-06-30",             // required for gate suppression
+      "decisionRef": "CRB-2026-114" }        // pointer into YOUR governance records
   ]
 }
 ```
+
+The exception register is the PACT *coexistence and exceptions* activity
+made mechanical: `--fail-on` honours only **active** exceptions (dated and
+not yet expired); expired or undated ones always re-flag. The quarterly
+`cypqcready review` reports the register and fails when exceptions
+expired between scans. Decision references are free-text pointers into
+your own governance records — the tool emits evidence, never authority.
 
 Full runnable example: [`examples/pact-programme.example.json`](../examples/pact-programme.example.json)
 — it binds to `examples/demo-app`, so `cypqcready scan examples/demo-app`
@@ -102,6 +118,10 @@ with it produces real attribution.
   the same fields plus `urgency` (`critical|high|medium|low`). The roadmap
   computes `required_start = deadline − migration − contingency` per dated
   phase; without an estimate the phase stays explicitly `unresolved`.
+- **Exceptions** (optional): `scope` (`ruleIds` and/or `paths`, same
+  semantics as use match rules), `owner`, `safeguards`, `expiresAt`
+  (a real date — required for gate suppression), `decisionRef` (pointer
+  into your governance records). IDs share the dataset-wide namespace.
 - Unknown keys are rejected (fail fast, no silent drift), matching the
   `cypqcready.json` config behaviour.
 - Paths match against **what a finding satisfies**: when a use constrains
@@ -140,15 +160,21 @@ programme (broken JSON, dangling refs, bad dates) aborts the scan.
   unassigned remainder, dependencies with `forecastLagDays` (forecast minus
   required-by), per-asset attribution, and the normalised `timing` inputs.
 - **Markdown report** gains a *PACT programme context* section: estate
-  table and the dependency table with the three dates kept separate. Each
-  dated roadmap phase gains a *Required start* line — computed
+  table, the dependency table with the three dates kept separate, and the
+  exception register (scope, owner, expiry, status, covered counts).
+  Each dated roadmap phase gains a *Required start* line — computed
   (`deadline − migration − contingency`) when estimates exist, explicitly
   `unresolved` otherwise.
 - **CycloneDX CBOM** gains `cypqcready:pact:estate` / `cypqcready:pact:use`
-  / `cypqcready:pact:outcomes` properties on attributed crypto-asset
-  components, and `cypqcready:pact:dataset` /
-  `cypqcready:pact:roadmapTiming` / `cypqcready:pact:threatScenarioDate`
-  on the target component.
+  / `cypqcready:pact:outcomes` / `cypqcready:pact:exception` properties on
+  crypto-asset components, and `cypqcready:pact:dataset` /
+  `cypqcready:pact:roadmapTiming` / `cypqcready:pact:threatScenarioDate` /
+  `cypqcready:pact:exceptions{Active,Expired,Undated}`
+  (`…ExpiredIds` when non-empty) on the target component.
+- **CI gate and quarterly review** honour the register: `--fail-on`
+  counts only findings not covered by an active exception (the stderr
+  policy line reports the suppressed count), and `review` fails (exit 2)
+  when exceptions expired since the previous review.
 - The **web console** renders the same sections byte-identically when a
   `pact-programme.json` is dropped together with source files (or
   understands the example corpus + example programme). Note: files picked

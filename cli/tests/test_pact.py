@@ -445,6 +445,138 @@ class TestCliProgramme(unittest.TestCase):
         self.assertEqual(props["cypqcready:pact:threatScenarioDate"],
                          "2030-06-30")
 
+    def test_gate_active_exception_suppresses(self):
+        import json as _json
+        prog = _json.loads(_json.dumps(VALID_PROGRAMME))
+        prog["exceptions"] = [{"id": "exc-all", "title": " blanket",
+                               "scope": {"paths": ["**"]},
+                               "owner": "t", "expiresAt": "2099-01-01",
+                               "decisionRef": "CRB-1"}]
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as fh:
+            _json.dump(prog, fh)
+            path = fh.name
+        try:
+            code, _, err = self.run_cli([
+                "scan", str(DEMO), "--programme", path, "--fail-on", "high"])
+            self.assertEqual(code, 0)
+            self.assertIn("covered by active exceptions — passing", err)
+            # expired or undated exceptions never suppress
+            for expires in ("2020-01-01", None):
+                prog["exceptions"][0]["expiresAt"] = expires
+                with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                                 delete=False) as fh:
+                    _json.dump(prog, fh)
+                    path2 = fh.name
+                try:
+                    code, _, err = self.run_cli([
+                        "scan", str(DEMO), "--programme", path2,
+                        "--fail-on", "high"])
+                    self.assertEqual(code, 2)
+                finally:
+                    Path(path2).unlink()
+        finally:
+            Path(path).unlink()
+
+    def test_gate_partial_suppression_message(self):
+        code, _, err = self.run_cli([
+            "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+            "--fail-on", "high"])
+        self.assertEqual(code, 2)
+        self.assertIn("; 1 covered by active exceptions", err)
+
+    def test_report_exceptions_table(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "report", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            report = Path(tmp).read_text()
+        self.assertIn("### Exceptions", report)
+        self.assertIn(
+            "| Legacy SSH key exchange on the isolated management subnet "
+            "(exc-ssh-legacy-kex) | Infrastructure team "
+            "| rules: CQR-SSH-KEX · paths: config/sshd_config "
+            "| 2027-06-30 | active | 3 | 1 |", report)
+        self.assertIn("do not suppress the CI gate", report)
+
+    def test_cbom_exception_annotations(self):
+        with tempfile_out() as tmp:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", str(EXAMPLE_PROGRAMME),
+                "--format", "cbom", "--out", str(tmp),
+                "--now", "2026-12-23T00:00:00Z"])
+            cbom = json.loads(Path(tmp).read_text())
+        props = {p["name"]: p["value"] for p in
+                 cbom["metadata"]["component"]["properties"]}
+        self.assertEqual(props["cypqcready:pact:exceptionsActive"], "1")
+        self.assertEqual(props["cypqcready:pact:exceptionsExpired"], "0")
+        self.assertEqual(props["cypqcready:pact:exceptionsUndated"], "0")
+        self.assertNotIn("cypqcready:pact:exceptionsExpiredIds", props)
+        with_prop = [c for c in cbom["components"]
+                     if any(p["name"] == "cypqcready:pact:exception"
+                            for p in c["properties"])]
+        self.assertEqual(len(with_prop), 1)
+        self.assertEqual(with_prop[0]["properties"][
+            [p["name"] for p in with_prop[0]["properties"]]
+            .index("cypqcready:pact:exception")]["value"],
+            "exc-ssh-legacy-kex")
+
+    def test_review_flags_expired_exceptions(self):
+        import json as _json
+        import tempfile
+
+        def _programme(expires_at):
+            prog = _json.loads(_json.dumps(VALID_PROGRAMME))
+            exc = {"id": "exc-x", "title": "blanket",
+                   "scope": {"paths": ["**"]}, "owner": "t",
+                   "decisionRef": "CRB-1"}
+            if expires_at:
+                exc["expiresAt"] = expires_at
+            prog["exceptions"] = [exc]
+            fh = tempfile.NamedTemporaryFile("w", suffix=".json",
+                                             delete=False)
+            _json.dump(prog, fh)
+            fh.close()
+            return fh.name
+
+        prev_prog, curr_prog = _programme("2099-01-01"), _programme(
+            "2020-01-01")
+        with tempfile_out() as prev, tempfile_out() as curr:
+            self.run_cli([
+                "scan", str(DEMO), "--programme", prev_prog,
+                "--format", "cbom", "--out", str(prev),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.run_cli([
+                "scan", str(DEMO), "--programme", curr_prog,
+                "--format", "cbom", "--out", str(curr),
+                "--now", "2026-12-23T00:00:00Z"])
+            code, out, err = self.run_cli([
+                "review", "--previous", str(prev), "--current", str(curr),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 2)
+            self.assertIn("exceptions expired since previous review: "
+                          "0 → 1 (exc-x)", out)
+            self.assertIn("- active: 0 · expired: 1 · undated: 0", out)
+        Path(prev_prog).unlink()
+        Path(curr_prog).unlink()
+
+        # same active exception on both sides → no regression
+        active_prog = _programme("2099-01-01")
+        with tempfile_out() as prev, tempfile_out() as curr:
+            for target in (prev, curr):
+                self.run_cli([
+                    "scan", str(DEMO), "--programme", active_prog,
+                    "--format", "cbom", "--out", str(target),
+                    "--now", "2026-12-23T00:00:00Z"])
+            code, out, _ = self.run_cli([
+                "review", "--previous", str(prev), "--current", str(curr),
+                "--now", "2026-12-23T00:00:00Z"])
+            self.assertEqual(code, 0)
+            self.assertIn("- active: 1 · expired: 0 · undated: 0", out)
+        Path(active_prog).unlink()
+
     def test_validate_pact_profile(self):
         code, out, _ = self.run_cli([
             "validate", str(EXAMPLE_PROGRAMME), "--profile", "pact"])
@@ -574,6 +706,118 @@ class TestRoadmapTiming(unittest.TestCase):
         inv = _demo_inventory(prog)
         self.assertIsNone(inv["pact"]["timing"])
         self.assertEqual(inv["roadmap"][2]["resolution"], "unresolved")
+
+
+class TestExceptions(unittest.TestCase):
+    """Plan Phase D: accepted-departure register wired into the gate."""
+
+    def _prog_with_exc(self, exc):
+        prog = json.loads(json.dumps(VALID_PROGRAMME))
+        prog["exceptions"] = [exc]
+        return prog
+
+    def test_validate_valid_exception(self):
+        prog = self._prog_with_exc({
+            "id": "exc-1", "title": "Legacy SSH on isolated subnet",
+            "scope": {"ruleIds": ["CQR-SSH-KEX"], "paths": ["config/**"]},
+            "owner": "Infra", "safeguards": ["isolated"],
+            "expiresAt": "2027-06-30", "decisionRef": "CRB-2026-114"})
+        self.assertEqual(validate_programme(prog), [])
+
+    def test_validate_scope_required(self):
+        prog = self._prog_with_exc({"id": "exc-1", "title": "x",
+                                    "scope": {}})
+        issues = validate_programme(prog)
+        self.assertTrue(any("needs at least one" in i for i in issues))
+
+    def test_validate_unknown_keys_and_bad_date(self):
+        prog = self._prog_with_exc({"id": "exc-1", "title": "x",
+                                    "scope": {"paths": ["a/**"]},
+                                    "note": "extra",
+                                    "expiresAt": "2027-02-30"})
+        issues = validate_programme(prog)
+        self.assertTrue(any("unknown keys" in i for i in issues))
+        self.assertTrue(any("real calendar date" in i for i in issues))
+
+    def test_validate_ids_share_namespace(self):
+        prog = self._prog_with_exc({"id": "e1", "title": "collides",
+                                    "scope": {"paths": ["a/**"]}})
+        issues = validate_programme(prog)
+        self.assertTrue(any("share one namespace" in i for i in issues))
+
+    def test_status_semantics(self):
+        exc = {"expiresAt": "2099-01-01"}
+        self.assertEqual(pact_mod.exception_status(exc, "2026-12-23"),
+                         "active")
+        # boundary: expires today counts as active
+        self.assertEqual(pact_mod.exception_status(exc, "2099-01-01"),
+                         "active")
+        self.assertEqual(pact_mod.exception_status(exc, "2099-01-02"),
+                         "expired")
+        self.assertEqual(pact_mod.exception_status({}, "2026-12-23"),
+                         "undated")
+        self.assertEqual(
+            pact_mod.exception_status({"expiresAt": "2027-02-30"},
+                                      "2026-12-23"), "undated")
+
+    def test_coverage_semantics(self):
+        finding = {"file": "config/sshd_config", "ruleId": "CQR-SSH-KEX"}
+        self.assertTrue(pact_mod.exception_covers(
+            {"scope": {"ruleIds": ["CQR-SSH-KEX"]}}, finding))
+        self.assertTrue(pact_mod.exception_covers(
+            {"scope": {"paths": ["config/**"]}}, finding))
+        # both dimensions constrained: both must hold
+        self.assertFalse(pact_mod.exception_covers(
+            {"scope": {"ruleIds": ["CQR-SSH-KEX"], "paths": ["nope/**"]}},
+            finding))
+        self.assertFalse(pact_mod.exception_covers(
+            {"scope": {"ruleIds": ["CQR-RSA-USE"], "paths": ["config/**"]}},
+            finding))
+
+    def test_gate_partition(self):
+        finding = {"severity": "high", "file": "config/sshd_config",
+                   "ruleId": "CQR-SSH-KEX"}
+        other = {"severity": "critical", "file": "app/x.py",
+                 "ruleId": "CQR-RSA-USE"}
+        active = {"id": "exc-1", "scope": {"paths": ["config/**"]},
+                  "expiresAt": "2099-01-01"}
+        expired = {"id": "exc-1", "scope": {"paths": ["config/**"]},
+                   "expiresAt": "2020-01-01"}
+        undated = {"id": "exc-1", "scope": {"paths": ["config/**"]}}
+        prog = self._prog_with_exc(active)
+        breaches, suppressed = pact_mod.gate_partition(
+            [finding, other], prog, 1, "2026-12-23")
+        self.assertEqual([f["ruleId"] for f in breaches], ["CQR-RSA-USE"])
+        self.assertEqual([f["ruleId"] for f in suppressed],
+                         ["CQR-SSH-KEX"])
+        for bad in (expired, undated):
+            prog = self._prog_with_exc(bad)
+            breaches, suppressed = pact_mod.gate_partition(
+                [finding], prog, 1, "2026-12-23")
+            self.assertEqual(len(breaches), 1)
+            self.assertEqual(suppressed, [])
+
+    def test_block_counts_example_programme(self):
+        inv = _demo_inventory(json.loads(EXAMPLE_PROGRAMME.read_text()))
+        block = inv["pact"]["exceptions"]
+        self.assertIsNotNone(block)
+        self.assertEqual(len(block["active"]), 1)
+        self.assertEqual(block["expired"], [])
+        self.assertEqual(block["undated"], [])
+        exc = block["active"][0]
+        self.assertEqual(exc["id"], "exc-ssh-legacy-kex")
+        self.assertEqual(exc["findings"], 3)
+        self.assertEqual(exc["assets"], 1)
+        self.assertEqual(exc["owner"], "Infrastructure team")
+        # per-asset exceptions list the fully-covered asset
+        covered = [a for a in inv["pact"]["assets"] if a["exceptions"]]
+        self.assertEqual(len(covered), 1)
+        self.assertEqual(covered[0]["exceptions"], ["exc-ssh-legacy-kex"])
+
+    def test_no_exceptions_means_null_block(self):
+        prog = json.loads(json.dumps(VALID_PROGRAMME))
+        inv = _demo_inventory(prog)
+        self.assertIsNone(inv["pact"]["exceptions"])
 
 
 class TestTimingValidation(unittest.TestCase):
